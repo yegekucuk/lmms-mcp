@@ -1,0 +1,30 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "lmms-mcp"
+version = "0.1.0"
+description = "MCP server and CLI client for live real-time control of LMMS over its Unix-domain JSON-RPC 2.0 IPC bridge."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "GPL-2.0-or-later" }
+dependencies = [
+    "mcp>=1.2.0",
+]
+
+[project.scripts]
+lmms-mcp = "lmms_mcp.server:main"
+lmms-ipc = "lmms_mcp.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lmms_mcp"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
