@@ -321,6 +321,34 @@ Delete a track safely from its container.
 - **Params:** `{ "track_id": 1042 }`
 - **Result:** `{ "ok": true, "deleted_track_id": 1042 }`
 
+#### `track.load_preset` *(v2)*
+Load a factory/user preset (`.xpf`, `.xiz`) or SoundFont (`.sf2`, `.sf3`) onto an existing `InstrumentTrack`.
+- **Params:**
+  ```json
+  {
+    "track_id": 1042,                            // required: existing InstrumentTrack ID
+    "path": "TripleOscillator/DirtyReece.xpf",   // required: absolute or relative to factory/user preset or SF2 dirs
+    "bank": 0,                                   // optional (for .sf2/.sf3): 0..999
+    "patch": 0,                                  // optional (for .sf2/.sf3): 0..127
+    "preserve_name": false,                      // optional (default false): keep previous track name
+    "name": "Reece Bass"                         // optional: explicit track name applied after load (overrides preserve_name)
+  }
+  ```
+- **Behavior by extension:**
+  - `.xpf` / `.xml` (`kind: "xpf"`): loads via `InstrumentTrack::replaceInstrument(DataFile)` under `requestChangesGuard()` (preserves mute, solo, and mixer channel routing).
+  - `.sf2` / `.sf3` (`kind: "sf2"`): ensures `sf2player` is loaded, calls `inst->loadFile(resolved)`, and applies optional `bank` (`0..999`) and `patch` (`0..127`).
+  - `.xiz` (`kind: "xiz"`): ensures `zynaddsubfx` is loaded and calls `inst->loadFile(resolved)`.
+- **Result:**
+  ```json
+  {
+    "track": { /* Track summary object */ },
+    "preset_path": "/path/to/lmms/data/presets/TripleOscillator/DirtyReece.xpf",
+    "kind": "xpf"
+  }
+  ```
+  When `kind == "sf2"`, also includes `"bank"` and `"patch"` read back from `sf2player`.
+- **Errors:** `-32001` if track or preset file not found; `-32002` if track is not an `InstrumentTrack`; `-32602` for unsupported extension or out-of-range `bank`/`patch`; `-32003` if preset/plugin load fails.
+
 ---
 
 ### 3.5 Instrument Parameters
@@ -375,7 +403,88 @@ Set one or more instrument parameters and/or load a file (`sample_path` for `aud
     "not_found": []
   }
   ```
-- **Notes:** If `params` contains unknown parameter names and nothing else succeeded (or if strict), still return `not_found` list — or return `-32001` if any requested parameter name does not match a model. Prefer returning `-32001` with `data: {"not_found": [...]}` so AI agents immediately notice typos instead of silently ignoring them!
+- **Notes:** Parameter key matching normalizes keys by trimming whitespace, stripping stray/matching outer `"` or `'` quotes, and falling back to whitespace-collapsed case-insensitive matching against `full_name` then `name` (or stringified model `id`). Unknown parameter keys return `-32001` with `data: {"not_found": [...]}`.
+
+#### `instrument.get_sound_shaping` *(v2)*
+Inspect the per-track `InstrumentSoundShaping` module: track filter settings plus volume, cutoff, and resonance ADSR envelopes and LFOs.
+- **Params:** `{ "track_id": 1042 }`
+- **Result:**
+  ```json
+  {
+    "track_id": 1042,
+    "instrument": "tripleoscillator",
+    "filter": {
+      "enabled": false,
+      "type": 0,
+      "type_name": "Low-pass",
+      "available_types": ["Low-pass", "Hi-pass", "..."],
+      "cutoff": 14000.0,
+      "resonance": 0.5
+    },
+    "volume": {
+      "used": false,
+      "envelope": {
+        "predelay": 0.0,
+        "attack": 0.0,
+        "hold": 0.5,
+        "decay": 0.5,
+        "sustain": 0.5,
+        "release": 0.1,
+        "amount": 0.0
+      },
+      "lfo": {
+        "predelay": 0.0,
+        "attack": 0.0,
+        "speed": 0.1,
+        "amount": 0.0,
+        "wave": "sine",
+        "wave_index": 0,
+        "x100": false,
+        "modulate_env_amount": false
+      }
+    },
+    "cutoff": { /* same structure as volume */ },
+    "resonance": { /* same structure as volume */ }
+  }
+  ```
+  Note: In LMMS 1.3-alpha, `InstrumentSoundShaping` has a boolean filter enable switch (`enabled`), not a continuous filter wet/dry knob.
+
+#### `instrument.set_sound_shaping` *(v2)*
+Partially update filter, ADSR envelopes, and/or LFO parameters on an `InstrumentTrack`. Validates all fields and rejects unknown keys (`-32602`) before mutating.
+- **Params:**
+  ```json
+  {
+    "track_id": 1042,
+    "filter": {
+      "enabled": true,           // optional bool
+      "type": "low-pass",        // optional int 0..21 or case-insensitive filter name ("lowpass", "hi-pass", "moog", ...)
+      "cutoff": 1200.0,          // optional float 1.0..14000.0 (Hz)
+      "resonance": 1.2           // optional float 0.01..10.0 (Q)
+    },
+    "volume": {                  // optional ("cutoff" and "resonance" accept the same schema)
+      "envelope": {
+        "predelay": 0.0,         // 0..2
+        "attack": 0.02,          // 0..2
+        "hold": 0.0,             // 0..2
+        "decay": 0.35,           // 0..2
+        "sustain": 0.4,          // 0..1
+        "release": 0.2,          // 0..2
+        "amount": 1.0            // -1..1 (MUST be non-zero for ADSR to take effect!)
+      },
+      "lfo": {
+        "predelay": 0.0,         // 0..1
+        "attack": 0.0,           // 0..1
+        "speed": 0.15,           // 0.001..1
+        "amount": 0.0,           // -1..1
+        "wave": "sine",          // int 0..5 or "sine"|"triangle"|"saw"|"square"|"user"|"random"
+        "x100": false,           // optional bool
+        "modulate_env_amount": false // optional bool
+      }
+    }
+  }
+  ```
+- **CRITICAL GOTCHA:** In LMMS `EnvelopeAndLfoParameters::updateSampleVars()`, `used` is `false` when **both** `envelope.amount == 0` and `lfo.amount == 0`. Always set a non-zero `envelope.amount` (e.g. `1.0`) when shaping volume, cutoff, or resonance with ADSR!
+- **Result:** Same full object as `instrument.get_sound_shaping`.
 
 ---
 
@@ -560,7 +669,7 @@ High-level step-sequencer setter for an `InstrumentTrack` inside `PatternStore`.
 ### 3.8 Mixer & Effects
 
 #### `mixer.list`
-List all mixer channels (`0` = Master, `1..N-1` = insert channels), their volume/mute/solo/sends, and their effect chains.
+List all mixer channels (`0` = Master, `1..N-1` = insert channels), their volume/mute/solo/sends/receives, and their effect chains in true DSP order.
 - **Params:** `{}`
 - **Result:**
   ```json
@@ -573,13 +682,22 @@ List all mixer channels (`0` = Master, `1..N-1` = insert channels), their volume
         "volume": 1.0,
         "muted": false,
         "solo": false,
+        "fx_enabled": true,
+        "sends": [],
+        "receives": [
+          { "from_channel": 1, "from_name": "Drums", "amount": 1.0 }
+        ],
         "effects": [
           {
             "index": 0,
             "plugin": "reverbsc",
             "name": "ReverbSC",
             "enabled": true,
-            "wet": 0.35
+            "bypass": false,
+            "wet": 0.35,
+            "auto_quit_ms": 1000.0,
+            "auto_quit_enabled": true,
+            "param_count": 3
           }
         ]
       }
@@ -638,6 +756,122 @@ Instantiate and append an audio effect to a mixer channel's `EffectChain`.
     "params": [ /* AutomatableModel descriptors on effect->controls() */ ]
   }
   ```
+
+#### `mixer.get_effects` *(v2)*
+Inspect all effects (or a single effect by `effect_index`) on a mixer channel, including full `AutomatableModel` parameter descriptors.
+- **Params:**
+  ```json
+  {
+    "channel": 0,          // required (0..numChannels-1)
+    "effect_index": 0      // optional: inspect only one effect slot
+  }
+  ```
+- **Result:**
+  ```json
+  {
+    "channel": 0,
+    "channel_name": "Master",
+    "fx_enabled": true,
+    "effects": [
+      {
+        "index": 0,
+        "plugin": "reverbsc",
+        "name": "ReverbSC",
+        "enabled": true,
+        "bypass": false,
+        "wet": 0.35,
+        "auto_quit_ms": 1.0,
+        "auto_quit_enabled": false,
+        "params": [ /* AutomatableModel descriptors */ ]
+      }
+    ]
+  }
+  ```
+
+#### `mixer.set_effect_params` *(v2)*
+Modify an existing mixer effect's enabled/bypass state, wet/dry mix, auto-quit decay time, and/or control parameters atomically.
+- **Params:**
+  ```json
+  {
+    "channel": 0,              // required
+    "effect_index": 0,         // required
+    "enabled": true,           // optional bool
+    "bypass": false,           // optional bool (inverse of enabled; error -32602 if enabled == bypass)
+    "wet": 0.4,                // optional float -1.0..1.0
+    "auto_quit": 1000.0,       // optional float 1.0..8000.0 ms (alias: auto_quit_ms)
+    "params": { "Size": 0.7 }  // optional map of control name/id -> number/bool/combobox option
+  }
+  ```
+- **Result:**
+  ```json
+  {
+    "channel": 0,
+    "effect_index": 0,
+    "plugin": "reverbsc",
+    "name": "ReverbSC",
+    "enabled": true,
+    "bypass": false,
+    "wet": 0.4,
+    "auto_quit_ms": 1000.0,
+    "updated": ["Size"],
+    "params": [ /* updated AutomatableModel descriptors */ ]
+  }
+  ```
+
+#### `mixer.remove_effect` *(v2)*
+Remove and delete an effect from a mixer channel's effect chain by index.
+- **Params:** `{ "channel": 0, "effect_index": 0 }`
+- **Result:**
+  ```json
+  {
+    "ok": true,
+    "channel": 0,
+    "removed_index": 0,
+    "removed_plugin": "reverbsc",
+    "removed_name": "ReverbSC",
+    "remaining_effects": 1
+  }
+  ```
+
+#### `mixer.set_send` *(v2)*
+Create or update a send route from `from_channel` to `to_channel`. Rejects Master sends (`from_channel == 0`), self-sends, and routing cycles with `-32002`.
+- **Params:**
+  ```json
+  {
+    "from_channel": 1,    // required (insert channel >= 1)
+    "to_channel": 2,      // required (0..numChannels-1, != from_channel)
+    "amount": 0.35        // optional float 0.0..1.0 (default 1.0)
+  }
+  ```
+- **Result:**
+  ```json
+  {
+    "from_channel": 1,
+    "to_channel": 2,
+    "amount": 0.35,
+    "created": true,
+    "sends": [
+      { "to_channel": 0, "to_name": "Master", "amount": 1.0 },
+      { "to_channel": 2, "to_name": "Reverb Return", "amount": 0.35 }
+    ]
+  }
+  ```
+
+#### `mixer.remove_send` *(v2)*
+Remove an existing send route from `from_channel` to `to_channel`.
+- **Params:** `{ "from_channel": 1, "to_channel": 2 }`
+- **Result:**
+  ```json
+  {
+    "ok": true,
+    "from_channel": 1,
+    "to_channel": 2,
+    "sends": [
+      { "to_channel": 0, "to_name": "Master", "amount": 1.0 }
+    ]
+  }
+  ```
+- **Errors:** `-32001` if either channel is out of range or no send exists between them.
 
 ---
 
@@ -708,6 +942,38 @@ List all discovered effect plugins (native LMMS effects + sub-plugins via `SubPl
         "display_name": "ReverbSC",
         "type": "LMMS",
         "description": "..."
+      }
+    ]
+  }
+  ```
+
+#### `assets.list_presets` *(v2)*
+List factory, user, and system presets (`.xpf`, `.xiz`) and SoundFonts (`.sf2`, `.sf3`), deduplicated by canonical path and sorted by `(kind, source, relative_path)`.
+- **Params:**
+  ```json
+  {
+    "search": "bass",             // optional case-insensitive substring match on filename/relative_path/category (alias: query)
+    "category": "TripleOscillator", // optional case-insensitive prefix/substring match on category/relative_path
+    "kind": "all",                // optional: "all" (default) | "xpf" | "xiz" | "sf2" ("sf2" matches .sf2 and .sf3)
+    "source": "all",              // optional: "all" (default) | "factory" | "user" | "system"
+    "limit": 100                  // optional (default 100, clamped 1..500)
+  }
+  ```
+- **Result:**
+  ```json
+  {
+    "factory_dir": "/path/to/lmms/data/presets/",
+    "user_dir": "/home/user/lmms/presets/",
+    "sf2_dirs": ["/usr/share/sounds/sf2"],
+    "total_matched": 42,
+    "presets": [
+      {
+        "kind": "xpf",
+        "source": "factory",
+        "name": "DirtyReece",
+        "category": "TripleOscillator",
+        "relative_path": "TripleOscillator/DirtyReece.xpf",
+        "path": "/path/to/lmms/data/presets/TripleOscillator/DirtyReece.xpf"
       }
     ]
   }
@@ -835,8 +1101,11 @@ All signatures below were verified directly against LMMS `master` (`dc2b71ed9`).
     ```
   - Note on `ch->m_soloModel`: in GUI mode, `MixerView` connects `m_soloModel::dataChanged` -> `MixerView::toggledSolo()` -> `Mixer::toggledSolo()`. In headless mode, call `Engine::mixer()->toggledSolo()` directly after `ch->m_soloModel.setValue(...)`.
 - Listing effects on a `MixerChannel`:
-  - `EffectChain::m_effects` is private, but every `Effect` instantiated with `&ch->m_fxChain` as parent is a direct Qt child of `ch->m_fxChain` (`Plugin` inherits `Model(parent)` -> `QObject(parent)`).
-  - Use `ch->m_fxChain.findChildren<Effect*>(QString(), Qt::FindDirectChildrenOnly)`!
+  - Access `ch->m_fxChain.effects()` directly in true DSP chain order (and `ch->m_fxChain.enabledModel()`, `eff->enabledModel()`, `eff->wetDryModel()`, `eff->autoQuitModel()`).
+- Removing effects and managing sends:
+  - `ch->m_fxChain.removeEffect(eff)` locks audio engine and notifies `EffectRackView`; call `delete eff;` immediately after.
+  - Before `Engine::mixer()->createChannelSend(from, to, amount)`, check `from != 0`, `from != to`, and `!mixer->isInfiniteLoop(from, to)`.
+  - `MixerView` has no signal listener for send changes; after `createChannelSend` or `deleteChannelSend` in GUI mode, update every channel via `gui::getGUI()->mixerView()->updateMixerChannel(i)` so send knobs never hold dangling pointers.
 - Adding an effect (`src/gui/modals/EffectSelectDialog.cpp:66-78, 201`):
   - Resolve `EffectKey` from `getPluginFactory()->descriptors(Plugin::Type::Effect)`:
     - Native effect (`!desc->subPluginFeatures`): `EffectKey key(desc, desc->name);`
@@ -865,5 +1134,5 @@ All signatures below were verified directly against LMMS `master` (`dc2b71ed9`).
 | Component | Paths | Responsibility |
 |-----------|-------|----------------|
 | **Protocol Spec** | `docs/ipc-protocol.md` | Wire framing, JSON-RPC 2.0 schema, LMMS API conventions |
-| **C++20 / Qt5 IPC Server** | `include/ipc/*`, `src/core/ipc/*`, `src/core/main.cpp`, `include/GuiApplication.h`, `src/gui/GuiApplication.cpp`, `tests/src/core/IpcServerTest.cpp` | `QLocalServer` Unix-socket listener, 31-method dispatcher, GUI-safe synchronization, unit tests |
-| **Python MCP Server & CLI** | `src/lmms_mcp/*`, `tests/*`, `docs/mcp-setup.md` | `lmms-mcp` stdio MCP bridge, `lmms-ipc` CLI client, Antigravity & Claude Code setup guide |
+| **C++20 / Qt5 IPC Server** | `include/ipc/*`, `src/core/ipc/*`, `src/core/main.cpp`, `include/GuiApplication.h`, `src/gui/GuiApplication.cpp`, `tests/src/core/IpcServerTest.cpp` | `QLocalServer` Unix-socket listener, 40-method dispatcher (v1 + v2), GUI-safe synchronization, unit tests |
+| **Python MCP Server & CLI** | `src/lmms_mcp/*`, `tests/*`, `docs/mcp-setup.md` | `lmms-mcp` stdio MCP bridge (42 tools incl. WAV audio analysis), `lmms-ipc` CLI client, Antigravity & Claude Code setup guide |

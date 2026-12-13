@@ -163,3 +163,100 @@ def test_protocol_errors_malformed_json_and_mismatched_id() -> None:
         )
         with pytest.raises(LmmsProtocolError, match="Unexpected jsonrpc version"):
             client.ping()
+
+
+def test_v2_client_convenience_methods() -> None:
+    with MockLmmsServer() as srv:
+        srv.register_v2_handlers()
+        client = LmmsClient(srv.socket_path)
+
+        # 1. assets.list_presets
+        presets = client.list_presets(search="reece", category="TripleOscillator", kind="xpf", source="factory", limit=25)
+        assert presets["total_matched"] == 1
+        assert srv.requests[-1]["method"] == "assets.list_presets"
+        assert srv.requests[-1]["params"] == {
+            "search": "reece",
+            "category": "TripleOscillator",
+            "kind": "xpf",
+            "source": "factory",
+            "limit": 25,
+        }
+
+        # 2. track.load_preset (.xpf and .sf2 with bank/patch)
+        loaded_xpf = client.load_preset(101, "TripleOscillator/DirtyReece.xpf", preserve_name=True, name="Reece")
+        assert loaded_xpf["kind"] == "xpf"
+        assert srv.requests[-1]["method"] == "track.load_preset"
+        assert srv.requests[-1]["params"] == {
+            "track_id": 101,
+            "path": "TripleOscillator/DirtyReece.xpf",
+            "preserve_name": True,
+            "name": "Reece",
+        }
+
+        loaded_sf2 = client.load_preset(102, "FluidR3_GM.sf2", bank=0, patch=33)
+        assert loaded_sf2["kind"] == "sf2"
+        assert loaded_sf2["bank"] == 0
+        assert loaded_sf2["patch"] == 33
+        assert srv.requests[-1]["params"] == {
+            "track_id": 102,
+            "path": "FluidR3_GM.sf2",
+            "bank": 0,
+            "patch": 33,
+            "preserve_name": False,
+        }
+
+        # 3. instrument.get_sound_shaping & set_sound_shaping
+        shaping = client.get_sound_shaping(101)
+        assert shaping["track_id"] == 101
+        assert srv.requests[-1]["method"] == "instrument.get_sound_shaping"
+
+        updated_shaping = client.set_sound_shaping(
+            101,
+            filter={"enabled": True, "type": "low-pass", "cutoff": 1200.0, "resonance": 1.2},
+            volume={"envelope": {"attack": 0.02, "decay": 0.3, "sustain": 0.5, "release": 0.2, "amount": 1.0}},
+        )
+        assert updated_shaping["filter"]["enabled"] is True
+        assert updated_shaping["volume"]["used"] is True
+        assert srv.requests[-1]["method"] == "instrument.set_sound_shaping"
+        assert "cutoff" not in srv.requests[-1]["params"]
+
+        # 4. mixer.get_effects
+        fx = client.get_mixer_effects(1, effect_index=0)
+        assert fx["channel"] == 1
+        assert fx["effects"][0]["plugin"] == "reverbsc"
+        assert srv.requests[-1]["method"] == "mixer.get_effects"
+        assert srv.requests[-1]["params"] == {"channel": 1, "effect_index": 0}
+
+        # 5. mixer.set_effect_params
+        fx_upd = client.set_mixer_effect_params(
+            1, 0, enabled=True, wet=0.45, auto_quit=1500.0, params={"Size": 0.8}
+        )
+        assert fx_upd["wet"] == 0.45
+        assert fx_upd["updated"] == ["Size"]
+        assert srv.requests[-1]["method"] == "mixer.set_effect_params"
+        assert srv.requests[-1]["params"] == {
+            "channel": 1,
+            "effect_index": 0,
+            "enabled": True,
+            "wet": 0.45,
+            "auto_quit": 1500.0,
+            "params": {"Size": 0.8},
+        }
+
+        # 6. mixer.remove_effect
+        fx_rm = client.remove_mixer_effect(1, 0)
+        assert fx_rm["ok"] is True
+        assert srv.requests[-1]["method"] == "mixer.remove_effect"
+        assert srv.requests[-1]["params"] == {"channel": 1, "effect_index": 0}
+
+        # 7. mixer.set_send & mixer.remove_send
+        send_res = client.set_mixer_send(1, 2, amount=0.35)
+        assert send_res["created"] is True
+        assert send_res["amount"] == 0.35
+        assert srv.requests[-1]["method"] == "mixer.set_send"
+        assert srv.requests[-1]["params"] == {"from_channel": 1, "to_channel": 2, "amount": 0.35}
+
+        rm_send = client.remove_mixer_send(1, 2)
+        assert rm_send["ok"] is True
+        assert srv.requests[-1]["method"] == "mixer.remove_send"
+        assert srv.requests[-1]["params"] == {"from_channel": 1, "to_channel": 2}

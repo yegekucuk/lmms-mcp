@@ -27,6 +27,85 @@ index 7db7b75ee..cea851dad 100644
  )
  
  IF(LMMS_BUILD_LINUX AND WANT_VST AND NOT WANT_QT6)
+diff --git a/include/Effect.h b/include/Effect.h
+index 682b4a0b2..60d3b4270 100644
+--- a/include/Effect.h
++++ b/include/Effect.h
+@@ -123,6 +123,16 @@ public:
+ 		return isEnabled() && isAwake() && isOkay() && !dontRun();
+ 	}
+ 
++	inline BoolModel* enabledModel()
++	{
++		return &m_enabledModel;
++	}
++
++	inline FloatModel* wetDryModel()
++	{
++		return &m_wetDryModel;
++	}
++
+ 	inline TempoSyncKnobModel* autoQuitModel()
+ 	{
+ 		return &m_autoQuitModel;
+diff --git a/include/EffectChain.h b/include/EffectChain.h
+index 20af59817..b26bc6ab6 100644
+--- a/include/EffectChain.h
++++ b/include/EffectChain.h
+@@ -67,6 +67,10 @@ public:
+ 
+ 	void clear();
+ 
++	const std::vector<Effect*>& effects() const { return m_effects; }
++	BoolModel& enabledModel() { return m_enabledModel; }
++	const BoolModel& enabledModel() const { return m_enabledModel; }
++
+ 
+ private:
+ 	using EffectList = std::vector<Effect*>;
+diff --git a/include/EnvelopeAndLfoParameters.h b/include/EnvelopeAndLfoParameters.h
+index 824415384..f367dc1ac 100644
+--- a/include/EnvelopeAndLfoParameters.h
++++ b/include/EnvelopeAndLfoParameters.h
+@@ -126,11 +126,17 @@ public:
+ 
+ 	// Envelope
+ 	const FloatModel& getPredelayModel() const { return m_predelayModel; }
++	FloatModel& getPredelayModel() { return m_predelayModel; }
+ 	const FloatModel& getAttackModel() const { return m_attackModel; }
++	FloatModel& getAttackModel() { return m_attackModel; }
+ 	const FloatModel& getHoldModel() const { return m_holdModel; }
++	FloatModel& getHoldModel() { return m_holdModel; }
+ 	const FloatModel& getDecayModel() const { return m_decayModel; }
++	FloatModel& getDecayModel() { return m_decayModel; }
+ 	const FloatModel& getSustainModel() const { return m_sustainModel; }
++	FloatModel& getSustainModel() { return m_sustainModel; }
+ 	const FloatModel& getReleaseModel() const { return m_releaseModel; }
++	FloatModel& getReleaseModel() { return m_releaseModel; }
+ 	const FloatModel& getAmountModel() const { return m_amountModel; }
+ 	FloatModel& getAmountModel() { return m_amountModel; }
+ 
+@@ -140,11 +146,20 @@ public:
+ 	inline f_cnt_t getLfoAttackFrames() const { return m_lfoAttackFrames; }
+ 	inline f_cnt_t getLfoOscillationFrames() const { return m_lfoOscillationFrames; }
+ 
++	const FloatModel& getLfoPredelayModel() const { return m_lfoPredelayModel; }
++	FloatModel& getLfoPredelayModel() { return m_lfoPredelayModel; }
++	const FloatModel& getLfoAttackModel() const { return m_lfoAttackModel; }
++	FloatModel& getLfoAttackModel() { return m_lfoAttackModel; }
+ 	const FloatModel& getLfoAmountModel() const { return m_lfoAmountModel; }
+ 	FloatModel& getLfoAmountModel() { return m_lfoAmountModel; }
+ 	const TempoSyncKnobModel& getLfoSpeedModel() const { return m_lfoSpeedModel; }
++	TempoSyncKnobModel& getLfoSpeedModel() { return m_lfoSpeedModel; }
+ 	const BoolModel& getX100Model() const { return m_x100Model; }
++	BoolModel& getX100Model() { return m_x100Model; }
+ 	const IntModel& getLfoWaveModel() const { return m_lfoWaveModel; }
++	IntModel& getLfoWaveModel() { return m_lfoWaveModel; }
++	const BoolModel& getControlEnvAmountModel() const { return m_controlEnvAmountModel; }
++	BoolModel& getControlEnvAmountModel() { return m_controlEnvAmountModel; }
+ 	std::shared_ptr<const SampleBuffer> getLfoUserWave() const { return m_userWave; }
+ 
+ public slots:
 diff --git a/include/GuiApplication.h b/include/GuiApplication.h
 index 5738f10ba..ff3c21071 100644
 --- a/include/GuiApplication.h
@@ -62,12 +141,33 @@ index 5738f10ba..ff3c21071 100644
  };
  
  // Short-hand function
+diff --git a/include/InstrumentTrack.h b/include/InstrumentTrack.h
+index 2cfa60fd2..68b3068a5 100644
+--- a/include/InstrumentTrack.h
++++ b/include/InstrumentTrack.h
+@@ -241,6 +241,16 @@ public:
+ 		return &m_useMasterPitchModel;
+ 	}
+ 
++	InstrumentSoundShaping* soundShaping()
++	{
++		return &m_soundShaping;
++	}
++
++	const InstrumentSoundShaping* soundShaping() const
++	{
++		return &m_soundShaping;
++	}
++
+ 	void setPreviewMode( const bool );
+ 
+ 	bool isPreviewMode() const
 diff --git a/include/ipc/IpcDispatcher.h b/include/ipc/IpcDispatcher.h
 new file mode 100644
-index 000000000..85928905b
+index 000000000..d49886a6a
 --- /dev/null
 +++ b/include/ipc/IpcDispatcher.h
-@@ -0,0 +1,144 @@
+@@ -0,0 +1,153 @@
 +/*
 + * IpcDispatcher.h - JSON-RPC 2.0 request dispatcher for LMMS Live IPC
 + *
@@ -177,10 +277,13 @@ index 000000000..85928905b
 +	QJsonObject handleTrackCreateInstrument(const QJsonObject& params);
 +	QJsonObject handleTrackUpdate(const QJsonObject& params);
 +	QJsonObject handleTrackDelete(const QJsonObject& params);
++	QJsonObject handleTrackLoadPreset(const QJsonObject& params);
 +
-+	// 3.5 Instrument Parameters
++	// 3.5 Instrument Parameters & Sound Shaping
 +	QJsonObject handleInstrumentGetParams(const QJsonObject& params);
 +	QJsonObject handleInstrumentSetParams(const QJsonObject& params);
++	QJsonObject handleInstrumentGetSoundShaping(const QJsonObject& params);
++	QJsonObject handleInstrumentSetSoundShaping(const QJsonObject& params);
 +
 +	// 3.6 Clips & Notes
 +	QJsonObject handleClipList(const QJsonObject& params);
@@ -194,14 +297,20 @@ index 000000000..85928905b
 +	QJsonObject handlePatternCreate(const QJsonObject& params);
 +	QJsonObject handlePatternSetSteps(const QJsonObject& params);
 +
-+	// 3.8 Mixer & Effects
++	// 3.8 Mixer, Effects & Sends
 +	QJsonObject handleMixerList(const QJsonObject& params);
 +	QJsonObject handleMixerCreateChannel(const QJsonObject& params);
 +	QJsonObject handleMixerSetChannel(const QJsonObject& params);
 +	QJsonObject handleMixerAddEffect(const QJsonObject& params);
++	QJsonObject handleMixerGetEffects(const QJsonObject& params);
++	QJsonObject handleMixerSetEffectParams(const QJsonObject& params);
++	QJsonObject handleMixerRemoveEffect(const QJsonObject& params);
++	QJsonObject handleMixerSetSend(const QJsonObject& params);
++	QJsonObject handleMixerRemoveSend(const QJsonObject& params);
 +
 +	// 3.9 Asset Discovery
 +	QJsonObject handleAssetsListSamples(const QJsonObject& params);
++	QJsonObject handleAssetsListPresets(const QJsonObject& params);
 +	QJsonObject handleAssetsListInstruments(const QJsonObject& params);
 +	QJsonObject handleAssetsListEffects(const QJsonObject& params);
 +
@@ -334,10 +443,10 @@ index 8e7c1db82..7c45d4c1a 100644
  )
 diff --git a/src/core/ipc/IpcDispatcher.cpp b/src/core/ipc/IpcDispatcher.cpp
 new file mode 100644
-index 000000000..707b2f8d8
+index 000000000..65bb671b8
 --- /dev/null
 +++ b/src/core/ipc/IpcDispatcher.cpp
-@@ -0,0 +1,3277 @@
+@@ -0,0 +1,4638 @@
 +/*
 + * IpcDispatcher.cpp - JSON-RPC 2.0 request dispatcher for LMMS Live IPC
 + *
@@ -386,6 +495,7 @@ index 000000000..707b2f8d8
 +#include "AudioEngine.h"
 +#include "AutomatableModel.h"
 +#include "AutomationClip.h"
++#include "BasicFilters.h"
 +#include "Clip.h"
 +#include "ComboBoxModel.h"
 +#include "ConfigManager.h"
@@ -395,8 +505,10 @@ index 000000000..707b2f8d8
 +#include "EffectChain.h"
 +#include "EffectControls.h"
 +#include "Engine.h"
++#include "EnvelopeAndLfoParameters.h"
 +#include "GuiApplication.h"
 +#include "Instrument.h"
++#include "InstrumentSoundShaping.h"
 +#include "InstrumentTrack.h"
 +#include "MeterModel.h"
 +#include "MidiClip.h"
@@ -848,8 +960,28 @@ index 000000000..707b2f8d8
 +	return arr;
 +}
 +
-+AutomatableModel* findModelByKey(const QList<AutomatableModel*>& models, const QString& key)
++QString normalizeParamKey(const QString& rawKey)
 +{
++	QString k = rawKey.trimmed();
++	while (!k.isEmpty() && (k.startsWith(QLatin1Char('"')) || k.startsWith(QLatin1Char('\''))))
++	{
++		k.remove(0, 1);
++	}
++	while (!k.isEmpty() && (k.endsWith(QLatin1Char('"')) || k.endsWith(QLatin1Char('\''))))
++	{
++		k.chop(1);
++	}
++	return k.trimmed();
++}
++
++AutomatableModel* findModelByKey(const QList<AutomatableModel*>& models, const QString& rawKey)
++{
++	const QString key = normalizeParamKey(rawKey);
++	if (key.isEmpty())
++	{
++		return nullptr;
++	}
++
 +	// 1) Exact stringified model ID match
 +	bool okInt = false;
 +	const qulonglong idCandidate = key.toULongLong(&okInt);
@@ -877,6 +1009,24 @@ index 000000000..707b2f8d8
 +	for (AutomatableModel* m : models)
 +	{
 +		if (m && m->displayName().compare(key, Qt::CaseInsensitive) == 0)
++		{
++			return m;
++		}
++	}
++
++	// 4) Fallback: whitespace-collapsed case-insensitive match on fullDisplayName() then displayName()
++	const QString simplifiedKey = key.simplified();
++	for (AutomatableModel* m : models)
++	{
++		if (m && m->fullDisplayName().simplified().compare(simplifiedKey, Qt::CaseInsensitive) == 0)
++		{
++			return m;
++		}
++	}
++
++	for (AutomatableModel* m : models)
++	{
++		if (m && m->displayName().simplified().compare(simplifiedKey, Qt::CaseInsensitive) == 0)
 +		{
 +			return m;
 +		}
@@ -1010,6 +1160,216 @@ index 000000000..707b2f8d8
 +	return QString();
 +}
 +
++QString resolvePresetPath(const QString& input)
++{
++	const QString trimmed = input.trimmed();
++	if (trimmed.isEmpty())
++	{
++		return QString();
++	}
++
++	// 1) Direct path (absolute or relative to cwd)
++	if (QFileInfo::exists(trimmed) && QFileInfo(trimmed).isFile())
++	{
++		return QFileInfo(trimmed).absoluteFilePath();
++	}
++
++	// 2) LMMS PathUtil prefixed path
++	bool pathErr = false;
++	const QString fromUtil = PathUtil::toAbsolute(trimmed, &pathErr);
++	if (!pathErr && !fromUtil.isEmpty() && QFileInfo::exists(fromUtil) && QFileInfo(fromUtil).isFile())
++	{
++		return QFileInfo(fromUtil).absoluteFilePath();
++	}
++
++	// 3..8) Standard preset & SoundFont search directories in priority order
++	const QStringList searchDirs = {
++		ConfigManager::inst()->factoryPresetsDir(),
++		ConfigManager::inst()->userPresetsDir(),
++		ConfigManager::inst()->sf2Dir(),
++		ConfigManager::inst()->userSf2Dir(),
++		QStringLiteral("/usr/share/sounds/sf2"),
++		QStringLiteral("/usr/share/soundfonts"),
++	};
++
++	for (const QString& dirPath : searchDirs)
++	{
++		if (dirPath.isEmpty())
++		{
++			continue;
++		}
++		const QString candidate = QDir(dirPath).filePath(trimmed);
++		if (QFileInfo::exists(candidate) && QFileInfo(candidate).isFile())
++		{
++			return QFileInfo(candidate).absoluteFilePath();
++		}
++	}
++
++	return QString();
++}
++
++QString lfoWaveToString(int waveIdx)
++{
++	switch (waveIdx)
++	{
++		case 0: return QStringLiteral("sine");
++		case 1: return QStringLiteral("triangle");
++		case 2: return QStringLiteral("saw");
++		case 3: return QStringLiteral("square");
++		case 4: return QStringLiteral("user");
++		case 5: return QStringLiteral("random");
++		default: return QStringLiteral("sine");
++	}
++}
++
++bool parseLfoWaveString(const QString& s, int& outIndex)
++{
++	const QString low = s.trimmed().toLower();
++	if (low == QStringLiteral("sine")) { outIndex = 0; return true; }
++	if (low == QStringLiteral("triangle")) { outIndex = 1; return true; }
++	if (low == QStringLiteral("saw")) { outIndex = 2; return true; }
++	if (low == QStringLiteral("square")) { outIndex = 3; return true; }
++	if (low == QStringLiteral("user")) { outIndex = 4; return true; }
++	if (low == QStringLiteral("random")) { outIndex = 5; return true; }
++	return false;
++}
++
++QString normalizeFilterToken(const QString& input)
++{
++	QString out;
++	out.reserve(input.size());
++	for (const QChar ch : input.trimmed().toLower())
++	{
++		if (ch == QLatin1Char(' ') || ch == QLatin1Char('-') || ch == QLatin1Char('_'))
++		{
++			continue;
++		}
++		out.append(ch);
++	}
++	out.replace(QStringLiteral("highpass"), QStringLiteral("hipass"));
++	return out;
++}
++
++int resolveFilterTypeIndex(const ComboBoxModel& filterModel, const QJsonValue& val)
++{
++	const int maxIdx = filterModel.size() - 1;
++	if (val.isDouble())
++	{
++		qint64 idx = 0;
++		if (!tryExtractInt(val, idx) || idx < 0 || idx > maxIdx)
++		{
++			throw RpcException(RpcErrorCode::InvalidParams,
++				QStringLiteral("filter.type integer must be in range 0..%1").arg(maxIdx));
++		}
++		return static_cast<int>(idx);
++	}
++	if (val.isString())
++	{
++		const QString raw = val.toString().trimmed();
++		for (int i = 0; i < filterModel.size(); ++i)
++		{
++			if (filterModel.itemText(i).compare(raw, Qt::CaseInsensitive) == 0)
++			{
++				return i;
++			}
++		}
++		const QString normTarget = normalizeFilterToken(raw);
++		if (!normTarget.isEmpty())
++		{
++			for (int i = 0; i < filterModel.size(); ++i)
++			{
++				if (normalizeFilterToken(filterModel.itemText(i)) == normTarget)
++				{
++					return i;
++				}
++			}
++		}
++		throw RpcException(RpcErrorCode::InvalidParams,
++			QStringLiteral("Unknown filter.type '%1'").arg(raw));
++	}
++	throw RpcException(RpcErrorCode::InvalidParams,
++		QStringLiteral("filter.type must be an integer (0..%1) or filter type name string").arg(maxIdx));
++}
++
++QJsonObject serializeEnvLfoSection(const EnvelopeAndLfoParameters& p)
++{
++	QJsonObject env;
++	env.insert(QStringLiteral("predelay"), static_cast<double>(p.getPredelayModel().value()));
++	env.insert(QStringLiteral("attack"), static_cast<double>(p.getAttackModel().value()));
++	env.insert(QStringLiteral("hold"), static_cast<double>(p.getHoldModel().value()));
++	env.insert(QStringLiteral("decay"), static_cast<double>(p.getDecayModel().value()));
++	env.insert(QStringLiteral("sustain"), static_cast<double>(p.getSustainModel().value()));
++	env.insert(QStringLiteral("release"), static_cast<double>(p.getReleaseModel().value()));
++	env.insert(QStringLiteral("amount"), static_cast<double>(p.getAmountModel().value()));
++
++	const int waveIdx = std::clamp(p.getLfoWaveModel().value(), 0, 5);
++	QJsonObject lfo;
++	lfo.insert(QStringLiteral("predelay"), static_cast<double>(p.getLfoPredelayModel().value()));
++	lfo.insert(QStringLiteral("attack"), static_cast<double>(p.getLfoAttackModel().value()));
++	lfo.insert(QStringLiteral("speed"), static_cast<double>(p.getLfoSpeedModel().value()));
++	lfo.insert(QStringLiteral("amount"), static_cast<double>(p.getLfoAmountModel().value()));
++	lfo.insert(QStringLiteral("wave"), lfoWaveToString(waveIdx));
++	lfo.insert(QStringLiteral("wave_index"), waveIdx);
++	lfo.insert(QStringLiteral("x100"), p.getX100Model().value());
++	lfo.insert(QStringLiteral("modulate_env_amount"), p.getControlEnvAmountModel().value());
++
++	QJsonObject sec;
++	sec.insert(QStringLiteral("used"), p.isUsed());
++	sec.insert(QStringLiteral("envelope"), env);
++	sec.insert(QStringLiteral("lfo"), lfo);
++	return sec;
++}
++
++QJsonObject serializeSoundShaping(InstrumentTrack* it)
++{
++	InstrumentSoundShaping* ss = it->soundShaping();
++	const ComboBoxModel& filterModel = ss->getFilterModel();
++	const int filterType = filterModel.value();
++	const QString filterTypeName = (filterType >= 0 && filterType < filterModel.size())
++		? filterModel.itemText(filterType)
++		: QString();
++
++	QJsonArray availTypes;
++	for (int i = 0; i < filterModel.size(); ++i)
++	{
++		availTypes.append(filterModel.itemText(i));
++	}
++
++	QJsonObject filterObj;
++	filterObj.insert(QStringLiteral("enabled"), ss->getFilterEnabledModel().value());
++	filterObj.insert(QStringLiteral("type"), filterType);
++	filterObj.insert(QStringLiteral("type_name"), filterTypeName);
++	filterObj.insert(QStringLiteral("available_types"), availTypes);
++	filterObj.insert(QStringLiteral("cutoff"), static_cast<double>(ss->getFilterCutModel().value()));
++	filterObj.insert(QStringLiteral("resonance"), static_cast<double>(ss->getFilterResModel().value()));
++
++	const Instrument* inst = it->instrument();
++	const QString instKey = (inst && inst->descriptor() && inst->descriptor()->name)
++		? QString::fromUtf8(inst->descriptor()->name)
++		: QString();
++
++	QJsonObject res;
++	res.insert(QStringLiteral("track_id"), static_cast<qint64>(it->id()));
++	res.insert(QStringLiteral("instrument"), instKey);
++	res.insert(QStringLiteral("filter"), filterObj);
++	res.insert(QStringLiteral("volume"), serializeEnvLfoSection(ss->getVolumeParameters()));
++	res.insert(QStringLiteral("cutoff"), serializeEnvLfoSection(ss->getCutoffParameters()));
++	res.insert(QStringLiteral("resonance"), serializeEnvLfoSection(ss->getResonanceParameters()));
++	return res;
++}
++
++void rejectUnknownKeys(const QJsonObject& obj, const QSet<QString>& allowed, const QString& context)
++{
++	for (auto it = obj.constBegin(); it != obj.constEnd(); ++it)
++	{
++		if (!allowed.contains(it.key()))
++		{
++			throw RpcException(RpcErrorCode::InvalidParams,
++				QStringLiteral("Unknown parameter '%1' in %2").arg(it.key(), context));
++		}
++	}
++}
++
 +QString readInstrumentSamplePath(Instrument* inst)
 +{
 +	if (!inst)
@@ -1105,31 +1465,120 @@ index 000000000..707b2f8d8
 +	return obj;
 +}
 +
++QJsonArray serializeMixerSends(const MixerChannel* ch)
++{
++	QJsonArray arr;
++	if (!ch)
++	{
++		return arr;
++	}
++	for (MixerRoute* route : ch->m_sends)
++	{
++		if (!route || !route->receiver())
++		{
++			continue;
++		}
++		QJsonObject so;
++		so.insert(QStringLiteral("to_channel"), static_cast<int>(route->receiverIndex()));
++		so.insert(QStringLiteral("to_name"), route->receiver()->m_name);
++		so.insert(QStringLiteral("amount"), static_cast<double>(route->amount()->value()));
++		arr.append(so);
++	}
++	return arr;
++}
++
++QJsonArray serializeMixerReceives(const MixerChannel* ch)
++{
++	QJsonArray arr;
++	if (!ch)
++	{
++		return arr;
++	}
++	for (MixerRoute* route : ch->m_receives)
++	{
++		if (!route || !route->sender())
++		{
++			continue;
++		}
++		QJsonObject ro;
++		ro.insert(QStringLiteral("from_channel"), static_cast<int>(route->senderIndex()));
++		ro.insert(QStringLiteral("from_name"), route->sender()->m_name);
++		ro.insert(QStringLiteral("amount"), static_cast<double>(route->amount()->value()));
++		arr.append(ro);
++	}
++	return arr;
++}
++
++QJsonObject serializeEffectSummary(Effect* eff, int idx)
++{
++	QJsonObject eo;
++	eo.insert(QStringLiteral("index"), idx);
++	eo.insert(QStringLiteral("plugin"),
++		(eff->descriptor() && eff->descriptor()->name)
++			? QString::fromUtf8(eff->descriptor()->name)
++			: QString());
++	eo.insert(QStringLiteral("name"), eff->displayName());
++	eo.insert(QStringLiteral("enabled"), eff->isEnabled());
++	eo.insert(QStringLiteral("bypass"), !eff->isEnabled());
++	eo.insert(QStringLiteral("wet"), static_cast<double>(eff->wetLevel()));
++	eo.insert(QStringLiteral("auto_quit_ms"),
++		eff->autoQuitModel() ? static_cast<double>(eff->autoQuitModel()->value()) : 0.0);
++	eo.insert(QStringLiteral("auto_quit_enabled"), eff->autoQuitEnabled());
++	eo.insert(QStringLiteral("param_count"),
++		eff->controls() ? eff->controls()->findChildren<AutomatableModel*>().size() : 0);
++	return eo;
++}
++
++QJsonObject serializeEffectDetailed(Effect* eff, int idx)
++{
++	QJsonObject eo;
++	eo.insert(QStringLiteral("index"), idx);
++	eo.insert(QStringLiteral("plugin"),
++		(eff->descriptor() && eff->descriptor()->name)
++			? QString::fromUtf8(eff->descriptor()->name)
++			: QString());
++	eo.insert(QStringLiteral("name"), eff->displayName());
++	eo.insert(QStringLiteral("enabled"), eff->isEnabled());
++	eo.insert(QStringLiteral("bypass"), !eff->isEnabled());
++	eo.insert(QStringLiteral("wet"), static_cast<double>(eff->wetLevel()));
++	eo.insert(QStringLiteral("auto_quit_ms"),
++		eff->autoQuitModel() ? static_cast<double>(eff->autoQuitModel()->value()) : 0.0);
++	eo.insert(QStringLiteral("auto_quit_enabled"), eff->autoQuitEnabled());
++	eo.insert(QStringLiteral("params"), serializeModelParams(eff->controls()));
++	return eo;
++}
++
++void syncMixerViewAllChannels()
++{
++	if (gui::getGUI() && gui::getGUI()->mixerView())
++	{
++		const int count = static_cast<int>(Engine::mixer()->numChannels());
++		for (int i = 0; i < count; ++i)
++		{
++			gui::getGUI()->mixerView()->updateMixerChannel(i);
++		}
++	}
++}
++
 +QJsonObject serializeMixerChannelFull(int chIdx)
 +{
 +	MixerChannel* ch = Engine::mixer()->mixerChannel(chIdx);
 +	QJsonObject obj = serializeMixerChannelShort(chIdx);
 +	obj.insert(QStringLiteral("is_master"), ch->isMaster());
++	obj.insert(QStringLiteral("fx_enabled"), ch->m_fxChain.enabledModel().value());
++	obj.insert(QStringLiteral("sends"), serializeMixerSends(ch));
++	obj.insert(QStringLiteral("receives"), serializeMixerReceives(ch));
 +
 +	QJsonArray effectsArr;
-+	const auto effects = ch->m_fxChain.findChildren<Effect*>(QString(), Qt::FindDirectChildrenOnly);
-+	int idx = 0;
-+	for (Effect* eff : effects)
++	const auto& effects = ch->m_fxChain.effects();
++	for (std::size_t i = 0; i < effects.size(); ++i)
 +	{
++		Effect* eff = effects[i];
 +		if (!eff)
 +		{
 +			continue;
 +		}
-+		QJsonObject eo;
-+		eo.insert(QStringLiteral("index"), idx++);
-+		eo.insert(QStringLiteral("plugin"),
-+			(eff->descriptor() && eff->descriptor()->name)
-+				? QString::fromUtf8(eff->descriptor()->name)
-+				: QString());
-+		eo.insert(QStringLiteral("name"), eff->displayName());
-+		eo.insert(QStringLiteral("enabled"), eff->isEnabled());
-+		eo.insert(QStringLiteral("wet"), static_cast<double>(eff->wetLevel()));
-+		effectsArr.append(eo);
++		effectsArr.append(serializeEffectSummary(eff, static_cast<int>(i)));
 +	}
 +	obj.insert(QStringLiteral("effects"), effectsArr);
 +	return obj;
@@ -1141,21 +1590,13 @@ index 000000000..707b2f8d8
 +	{
 +		return false;
 +	}
-+	const auto directModels = eff->findChildren<AutomatableModel*>(QString(), Qt::FindDirectChildrenOnly);
-+	for (AutomatableModel* m : directModels)
++	if (enabled.has_value() && eff->enabledModel())
 +	{
-+		if (enabled.has_value() && m->dynamicCast<BoolModel>())
-+		{
-+			m->setValue(*enabled ? 1.0f : 0.0f);
-+		}
-+		else if (wet.has_value()
-+			&& m->dynamicCast<FloatModel>()
-+			&& !dynamic_cast<TempoSyncKnobModel*>(m)
-+			&& std::abs(m->minValue<float>() - (-1.0f)) < 0.001f
-+			&& std::abs(m->maxValue<float>() - 1.0f) < 0.001f)
-+		{
-+			m->setValue(*wet);
-+		}
++		eff->enabledModel()->setValue(*enabled);
++	}
++	if (wet.has_value() && eff->wetDryModel())
++	{
++		eff->wetDryModel()->setValue(*wet);
 +	}
 +	return true;
 +}
@@ -1446,8 +1887,11 @@ index 000000000..707b2f8d8
 +		else if (method == QStringLiteral("track.create_instrument")) { result = handleTrackCreateInstrument(params); }
 +		else if (method == QStringLiteral("track.update")) { result = handleTrackUpdate(params); }
 +		else if (method == QStringLiteral("track.delete")) { result = handleTrackDelete(params); }
++		else if (method == QStringLiteral("track.load_preset")) { result = handleTrackLoadPreset(params); }
 +		else if (method == QStringLiteral("instrument.get_params")) { result = handleInstrumentGetParams(params); }
 +		else if (method == QStringLiteral("instrument.set_params")) { result = handleInstrumentSetParams(params); }
++		else if (method == QStringLiteral("instrument.get_sound_shaping")) { result = handleInstrumentGetSoundShaping(params); }
++		else if (method == QStringLiteral("instrument.set_sound_shaping")) { result = handleInstrumentSetSoundShaping(params); }
 +		else if (method == QStringLiteral("clip.list")) { result = handleClipList(params); }
 +		else if (method == QStringLiteral("clip.create")) { result = handleClipCreate(params); }
 +		else if (method == QStringLiteral("clip.get_notes")) { result = handleClipGetNotes(params); }
@@ -1460,7 +1904,13 @@ index 000000000..707b2f8d8
 +		else if (method == QStringLiteral("mixer.create_channel")) { result = handleMixerCreateChannel(params); }
 +		else if (method == QStringLiteral("mixer.set_channel")) { result = handleMixerSetChannel(params); }
 +		else if (method == QStringLiteral("mixer.add_effect")) { result = handleMixerAddEffect(params); }
++		else if (method == QStringLiteral("mixer.get_effects")) { result = handleMixerGetEffects(params); }
++		else if (method == QStringLiteral("mixer.set_effect_params")) { result = handleMixerSetEffectParams(params); }
++		else if (method == QStringLiteral("mixer.remove_effect")) { result = handleMixerRemoveEffect(params); }
++		else if (method == QStringLiteral("mixer.set_send")) { result = handleMixerSetSend(params); }
++		else if (method == QStringLiteral("mixer.remove_send")) { result = handleMixerRemoveSend(params); }
 +		else if (method == QStringLiteral("assets.list_samples")) { result = handleAssetsListSamples(params); }
++		else if (method == QStringLiteral("assets.list_presets")) { result = handleAssetsListPresets(params); }
 +		else if (method == QStringLiteral("assets.list_instruments")) { result = handleAssetsListInstruments(params); }
 +		else if (method == QStringLiteral("assets.list_effects")) { result = handleAssetsListEffects(params); }
 +		else
@@ -2310,6 +2760,186 @@ index 000000000..707b2f8d8
 +	return res;
 +}
 +
++QJsonObject IpcDispatcher::handleTrackLoadPreset(const QJsonObject& params)
++{
++	requireEngineInitialized();
++	const jo_id_t trackId = requireJoId(params, QStringLiteral("track_id"));
++	Track* track = findTrackById(trackId);
++	if (!track)
++	{
++		throw RpcException(RpcErrorCode::NotFound,
++			QStringLiteral("Track not found"),
++			QJsonObject{{QStringLiteral("track_id"), static_cast<qint64>(trackId)}});
++	}
++	auto* it = dynamic_cast<InstrumentTrack*>(track);
++	if (!it)
++	{
++		throw RpcException(RpcErrorCode::InvalidState,
++			QStringLiteral("Track %1 is not an InstrumentTrack").arg(trackId));
++	}
++
++	const QString rawPath = requireString(params, QStringLiteral("path"));
++
++	std::optional<int> bankOpt;
++	if (hasNonNull(params, QStringLiteral("bank")))
++	{
++		const int b = requireInt(params, QStringLiteral("bank"));
++		if (b < 0 || b > 999)
++		{
++			throw RpcException(RpcErrorCode::InvalidParams, QStringLiteral("bank must be in range 0..999"));
++		}
++		bankOpt = b;
++	}
++
++	std::optional<int> patchOpt;
++	if (hasNonNull(params, QStringLiteral("patch")))
++	{
++		const int p = requireInt(params, QStringLiteral("patch"));
++		if (p < 0 || p > 127)
++		{
++			throw RpcException(RpcErrorCode::InvalidParams, QStringLiteral("patch must be in range 0..127"));
++		}
++		patchOpt = p;
++	}
++
++	const bool preserveName = optionalBool(params, QStringLiteral("preserve_name"), false);
++	const bool hasCustomName = hasNonNull(params, QStringLiteral("name"));
++	const QString customName = hasCustomName ? requireString(params, QStringLiteral("name"), true) : QString();
++
++	const QString resolved = resolvePresetPath(rawPath);
++	if (resolved.isEmpty())
++	{
++		throw RpcException(RpcErrorCode::NotFound,
++			QStringLiteral("Preset or SoundFont file not found: %1").arg(rawPath),
++			QJsonObject{{QStringLiteral("path"), rawPath}});
++	}
++
++	const QString ext = QFileInfo(resolved).suffix().toLower();
++	const QString previousName = it->name();
++	QString kind;
++
++	if (ext == QStringLiteral("xpf") || ext == QStringLiteral("xml"))
++	{
++		kind = QStringLiteral("xpf");
++		DataFile df(resolved);
++		if (df.type() != DataFile::Type::InstrumentTrackSettings || df.content().isNull())
++		{
++			throw RpcException(RpcErrorCode::OperationFailed,
++				QStringLiteral("File is not a valid LMMS instrument preset (.xpf): %1").arg(resolved));
++		}
++
++		{
++			auto guard = Engine::audioEngine()->requestChangesGuard();
++			it->replaceInstrument(df);
++		}
++
++		if (!it->instrument() || dynamic_cast<DummyInstrument*>(it->instrument()))
++		{
++			throw RpcException(RpcErrorCode::OperationFailed,
++				QStringLiteral("Failed to load preset instrument from '%1'").arg(resolved));
++		}
++	}
++	else if (ext == QStringLiteral("sf2") || ext == QStringLiteral("sf3"))
++	{
++		kind = QStringLiteral("sf2");
++		if (getPluginFactory()->pluginInfo("sf2player").isNull())
++		{
++			throw RpcException(RpcErrorCode::OperationFailed,
++				QStringLiteral("Plugin 'sf2player' is not available in this LMMS build"));
++		}
++
++		Instrument* inst = it->instrument();
++		const bool alreadySf2 = inst && inst->descriptor() && inst->descriptor()->name
++			&& QString::fromUtf8(inst->descriptor()->name) == QStringLiteral("sf2player");
++		if (!alreadySf2)
++		{
++			inst = it->loadInstrument(QStringLiteral("sf2player"));
++		}
++		if (!inst || dynamic_cast<DummyInstrument*>(inst))
++		{
++			throw RpcException(RpcErrorCode::OperationFailed,
++				QStringLiteral("Failed to instantiate 'sf2player' plugin"));
++		}
++
++		inst->loadFile(resolved);
++		if (bankOpt.has_value())
++		{
++			if (auto* m = inst->childModel("bank"))
++			{
++				m->setValue(static_cast<float>(*bankOpt));
++			}
++		}
++		if (patchOpt.has_value())
++		{
++			if (auto* m = inst->childModel("patch"))
++			{
++				m->setValue(static_cast<float>(*patchOpt));
++			}
++		}
++	}
++	else if (ext == QStringLiteral("xiz"))
++	{
++		kind = QStringLiteral("xiz");
++		if (getPluginFactory()->pluginInfo("zynaddsubfx").isNull())
++		{
++			throw RpcException(RpcErrorCode::OperationFailed,
++				QStringLiteral("Plugin 'zynaddsubfx' is not available in this LMMS build"));
++		}
++
++		Instrument* inst = it->instrument();
++		const bool alreadyZyn = inst && inst->descriptor() && inst->descriptor()->name
++			&& QString::fromUtf8(inst->descriptor()->name) == QStringLiteral("zynaddsubfx");
++		if (!alreadyZyn)
++		{
++			inst = it->loadInstrument(QStringLiteral("zynaddsubfx"));
++		}
++		if (!inst || dynamic_cast<DummyInstrument*>(inst))
++		{
++			throw RpcException(RpcErrorCode::OperationFailed,
++				QStringLiteral("Failed to instantiate 'zynaddsubfx' plugin"));
++		}
++
++		inst->loadFile(resolved);
++	}
++	else
++	{
++		throw RpcException(RpcErrorCode::InvalidParams,
++			QStringLiteral("Unsupported preset file extension '.%1'; expected .xpf, .xml, .xiz, .sf2, or .sf3").arg(ext));
++	}
++
++	if (hasCustomName)
++	{
++		it->setName(customName);
++	}
++	else if (preserveName)
++	{
++		it->setName(previousName);
++	}
++
++	Engine::getSong()->setModified();
++
++	QJsonObject res;
++	res.insert(QStringLiteral("track"), serializeTrack(it));
++	res.insert(QStringLiteral("preset_path"), resolved);
++	res.insert(QStringLiteral("kind"), kind);
++	if (kind == QStringLiteral("sf2") && it->instrument())
++	{
++		int actualBank = 0;
++		int actualPatch = 0;
++		if (auto* bm = it->instrument()->childModel("bank"))
++		{
++			actualBank = static_cast<int>(std::lround(bm->value<float>()));
++		}
++		if (auto* pm = it->instrument()->childModel("patch"))
++		{
++			actualPatch = static_cast<int>(std::lround(pm->value<float>()));
++		}
++		res.insert(QStringLiteral("bank"), actualBank);
++		res.insert(QStringLiteral("patch"), actualPatch);
++	}
++	return res;
++}
++
 +// ---------------------------------------------------------------------------
 +// 3.5 Instrument Parameters
 +// ---------------------------------------------------------------------------
@@ -2423,6 +3053,288 @@ index 000000000..707b2f8d8
 +	res.insert(QStringLiteral("updated"), updated);
 +	res.insert(QStringLiteral("not_found"), notFound);
 +	return res;
++}
++
++QJsonObject IpcDispatcher::handleInstrumentGetSoundShaping(const QJsonObject& params)
++{
++	requireEngineInitialized();
++	const jo_id_t trackId = requireJoId(params, QStringLiteral("track_id"));
++	Track* track = findTrackById(trackId);
++	if (!track)
++	{
++		throw RpcException(RpcErrorCode::NotFound,
++			QStringLiteral("Track not found"),
++			QJsonObject{{QStringLiteral("track_id"), static_cast<qint64>(trackId)}});
++	}
++	auto* it = dynamic_cast<InstrumentTrack*>(track);
++	if (!it)
++	{
++		throw RpcException(RpcErrorCode::InvalidState,
++			QStringLiteral("Track %1 is not an InstrumentTrack").arg(trackId));
++	}
++
++	return serializeSoundShaping(it);
++}
++
++QJsonObject IpcDispatcher::handleInstrumentSetSoundShaping(const QJsonObject& params)
++{
++	requireEngineInitialized();
++	const jo_id_t trackId = requireJoId(params, QStringLiteral("track_id"));
++	Track* track = findTrackById(trackId);
++	if (!track)
++	{
++		throw RpcException(RpcErrorCode::NotFound,
++			QStringLiteral("Track not found"),
++			QJsonObject{{QStringLiteral("track_id"), static_cast<qint64>(trackId)}});
++	}
++	auto* it = dynamic_cast<InstrumentTrack*>(track);
++	if (!it)
++	{
++		throw RpcException(RpcErrorCode::InvalidState,
++			QStringLiteral("Track %1 is not an InstrumentTrack").arg(trackId));
++	}
++
++	static const QSet<QString> kTopKeys = {
++		QStringLiteral("track_id"),
++		QStringLiteral("filter"),
++		QStringLiteral("volume"),
++		QStringLiteral("cutoff"),
++		QStringLiteral("resonance"),
++	};
++	rejectUnknownKeys(params, kTopKeys, QStringLiteral("instrument.set_sound_shaping"));
++
++	InstrumentSoundShaping* ss = it->soundShaping();
++
++	// Parsed filter updates
++	std::optional<bool> filterEnabledOpt;
++	std::optional<int> filterTypeOpt;
++	std::optional<float> filterCutOpt;
++	std::optional<float> filterResOpt;
++
++	if (hasNonNull(params, QStringLiteral("filter")))
++	{
++		if (!params.value(QStringLiteral("filter")).isObject())
++		{
++			throw RpcException(RpcErrorCode::InvalidParams, QStringLiteral("'filter' must be a JSON object"));
++		}
++		const QJsonObject fObj = params.value(QStringLiteral("filter")).toObject();
++		static const QSet<QString> kFilterKeys = {
++			QStringLiteral("enabled"),
++			QStringLiteral("type"),
++			QStringLiteral("cutoff"),
++			QStringLiteral("resonance"),
++		};
++		rejectUnknownKeys(fObj, kFilterKeys, QStringLiteral("filter"));
++
++		if (hasNonNull(fObj, QStringLiteral("enabled")))
++		{
++			filterEnabledOpt = optionalBool(fObj, QStringLiteral("enabled"), false);
++		}
++		if (hasNonNull(fObj, QStringLiteral("type")))
++		{
++			filterTypeOpt = resolveFilterTypeIndex(ss->getFilterModel(), fObj.value(QStringLiteral("type")));
++		}
++		if (hasNonNull(fObj, QStringLiteral("cutoff")))
++		{
++			const double c = requireNumber(fObj, QStringLiteral("cutoff"));
++			if (c < 1.0 || c > 14000.0)
++			{
++				throw RpcException(RpcErrorCode::InvalidParams,
++					QStringLiteral("filter.cutoff must be in range 1.0..14000.0"));
++			}
++			filterCutOpt = static_cast<float>(c);
++		}
++		if (hasNonNull(fObj, QStringLiteral("resonance")))
++		{
++			const double r = requireNumber(fObj, QStringLiteral("resonance"));
++			const double minQ = static_cast<double>(BasicFilters<>::minQ());
++			if (r < minQ - 1e-6 || r > 10.0)
++			{
++				throw RpcException(RpcErrorCode::InvalidParams,
++					QStringLiteral("filter.resonance must be in range 0.01..10.0"));
++			}
++			filterResOpt = static_cast<float>(std::max(r, minQ));
++		}
++	}
++
++	struct ParsedEnvLfo
++	{
++		std::optional<float> envPredelay;
++		std::optional<float> envAttack;
++		std::optional<float> envHold;
++		std::optional<float> envDecay;
++		std::optional<float> envSustain;
++		std::optional<float> envRelease;
++		std::optional<float> envAmount;
++
++		std::optional<float> lfoPredelay;
++		std::optional<float> lfoAttack;
++		std::optional<float> lfoSpeed;
++		std::optional<float> lfoAmount;
++		std::optional<int> lfoWave;
++		std::optional<bool> lfoX100;
++		std::optional<bool> lfoModEnvAmt;
++	};
++
++	auto parseRangeFloat = [](const QJsonObject& obj, const QString& key, double lo, double hi, const QString& ctx) -> float {
++		const double v = requireNumber(obj, key);
++		if (v < lo || v > hi)
++		{
++			throw RpcException(RpcErrorCode::InvalidParams,
++				QStringLiteral("%1.%2 must be in range %3..%4").arg(ctx, key).arg(lo).arg(hi));
++		}
++		return static_cast<float>(v);
++	};
++
++	auto parseSection = [&](const QString& sectionName) -> ParsedEnvLfo {
++		ParsedEnvLfo out;
++		if (!hasNonNull(params, sectionName))
++		{
++			return out;
++		}
++		if (!params.value(sectionName).isObject())
++		{
++			throw RpcException(RpcErrorCode::InvalidParams,
++				QStringLiteral("'%1' must be a JSON object").arg(sectionName));
++		}
++		const QJsonObject secObj = params.value(sectionName).toObject();
++		static const QSet<QString> kSectionKeys = {
++			QStringLiteral("envelope"),
++			QStringLiteral("lfo"),
++		};
++		rejectUnknownKeys(secObj, kSectionKeys, sectionName);
++
++		if (hasNonNull(secObj, QStringLiteral("envelope")))
++		{
++			if (!secObj.value(QStringLiteral("envelope")).isObject())
++			{
++				throw RpcException(RpcErrorCode::InvalidParams,
++					QStringLiteral("'%1.envelope' must be a JSON object").arg(sectionName));
++			}
++			const QJsonObject envObj = secObj.value(QStringLiteral("envelope")).toObject();
++			const QString ctx = sectionName + QStringLiteral(".envelope");
++			static const QSet<QString> kEnvKeys = {
++				QStringLiteral("predelay"),
++				QStringLiteral("attack"),
++				QStringLiteral("hold"),
++				QStringLiteral("decay"),
++				QStringLiteral("sustain"),
++				QStringLiteral("release"),
++				QStringLiteral("amount"),
++			};
++			rejectUnknownKeys(envObj, kEnvKeys, ctx);
++
++			if (hasNonNull(envObj, QStringLiteral("predelay"))) { out.envPredelay = parseRangeFloat(envObj, QStringLiteral("predelay"), 0.0, 2.0, ctx); }
++			if (hasNonNull(envObj, QStringLiteral("attack"))) { out.envAttack = parseRangeFloat(envObj, QStringLiteral("attack"), 0.0, 2.0, ctx); }
++			if (hasNonNull(envObj, QStringLiteral("hold"))) { out.envHold = parseRangeFloat(envObj, QStringLiteral("hold"), 0.0, 2.0, ctx); }
++			if (hasNonNull(envObj, QStringLiteral("decay"))) { out.envDecay = parseRangeFloat(envObj, QStringLiteral("decay"), 0.0, 2.0, ctx); }
++			if (hasNonNull(envObj, QStringLiteral("sustain"))) { out.envSustain = parseRangeFloat(envObj, QStringLiteral("sustain"), 0.0, 1.0, ctx); }
++			if (hasNonNull(envObj, QStringLiteral("release"))) { out.envRelease = parseRangeFloat(envObj, QStringLiteral("release"), 0.0, 2.0, ctx); }
++			if (hasNonNull(envObj, QStringLiteral("amount"))) { out.envAmount = parseRangeFloat(envObj, QStringLiteral("amount"), -1.0, 1.0, ctx); }
++		}
++
++		if (hasNonNull(secObj, QStringLiteral("lfo")))
++		{
++			if (!secObj.value(QStringLiteral("lfo")).isObject())
++			{
++				throw RpcException(RpcErrorCode::InvalidParams,
++					QStringLiteral("'%1.lfo' must be a JSON object").arg(sectionName));
++			}
++			const QJsonObject lfoObj = secObj.value(QStringLiteral("lfo")).toObject();
++			const QString ctx = sectionName + QStringLiteral(".lfo");
++			static const QSet<QString> kLfoKeys = {
++				QStringLiteral("predelay"),
++				QStringLiteral("attack"),
++				QStringLiteral("speed"),
++				QStringLiteral("amount"),
++				QStringLiteral("wave"),
++				QStringLiteral("x100"),
++				QStringLiteral("modulate_env_amount"),
++			};
++			rejectUnknownKeys(lfoObj, kLfoKeys, ctx);
++
++			if (hasNonNull(lfoObj, QStringLiteral("predelay"))) { out.lfoPredelay = parseRangeFloat(lfoObj, QStringLiteral("predelay"), 0.0, 1.0, ctx); }
++			if (hasNonNull(lfoObj, QStringLiteral("attack"))) { out.lfoAttack = parseRangeFloat(lfoObj, QStringLiteral("attack"), 0.0, 1.0, ctx); }
++			if (hasNonNull(lfoObj, QStringLiteral("speed"))) { out.lfoSpeed = parseRangeFloat(lfoObj, QStringLiteral("speed"), 0.001, 1.0, ctx); }
++			if (hasNonNull(lfoObj, QStringLiteral("amount"))) { out.lfoAmount = parseRangeFloat(lfoObj, QStringLiteral("amount"), -1.0, 1.0, ctx); }
++
++			if (hasNonNull(lfoObj, QStringLiteral("wave")))
++			{
++				const QJsonValue wv = lfoObj.value(QStringLiteral("wave"));
++				if (wv.isDouble())
++				{
++					qint64 idx = 0;
++					if (!tryExtractInt(wv, idx) || idx < 0 || idx > 5)
++					{
++						throw RpcException(RpcErrorCode::InvalidParams,
++							QStringLiteral("%1.wave integer must be in range 0..5").arg(ctx));
++					}
++					out.lfoWave = static_cast<int>(idx);
++				}
++				else if (wv.isString())
++				{
++					int idx = 0;
++					if (!parseLfoWaveString(wv.toString(), idx))
++					{
++						throw RpcException(RpcErrorCode::InvalidParams,
++							QStringLiteral("%1.wave must be one of sine, triangle, saw, square, user, random").arg(ctx));
++					}
++					out.lfoWave = idx;
++				}
++				else
++				{
++					throw RpcException(RpcErrorCode::InvalidParams,
++						QStringLiteral("%1.wave must be an integer (0..5) or wave name string").arg(ctx));
++				}
++			}
++
++			if (hasNonNull(lfoObj, QStringLiteral("x100")))
++			{
++				out.lfoX100 = optionalBool(lfoObj, QStringLiteral("x100"), false);
++			}
++			if (hasNonNull(lfoObj, QStringLiteral("modulate_env_amount")))
++			{
++				out.lfoModEnvAmt = optionalBool(lfoObj, QStringLiteral("modulate_env_amount"), false);
++			}
++		}
++
++		return out;
++	};
++
++	const ParsedEnvLfo volUpdates = parseSection(QStringLiteral("volume"));
++	const ParsedEnvLfo cutUpdates = parseSection(QStringLiteral("cutoff"));
++	const ParsedEnvLfo resUpdates = parseSection(QStringLiteral("resonance"));
++
++	// All validation passed; apply updates atomically.
++	if (filterEnabledOpt.has_value()) { ss->getFilterEnabledModel().setValue(*filterEnabledOpt); }
++	if (filterTypeOpt.has_value()) { ss->getFilterModel().setValue(*filterTypeOpt); }
++	if (filterCutOpt.has_value()) { ss->getFilterCutModel().setValue(*filterCutOpt); }
++	if (filterResOpt.has_value()) { ss->getFilterResModel().setValue(*filterResOpt); }
++
++	auto applySection = [](EnvelopeAndLfoParameters& target, const ParsedEnvLfo& u) {
++		if (u.envPredelay.has_value()) { target.getPredelayModel().setValue(*u.envPredelay); }
++		if (u.envAttack.has_value()) { target.getAttackModel().setValue(*u.envAttack); }
++		if (u.envHold.has_value()) { target.getHoldModel().setValue(*u.envHold); }
++		if (u.envDecay.has_value()) { target.getDecayModel().setValue(*u.envDecay); }
++		if (u.envSustain.has_value()) { target.getSustainModel().setValue(*u.envSustain); }
++		if (u.envRelease.has_value()) { target.getReleaseModel().setValue(*u.envRelease); }
++		if (u.envAmount.has_value()) { target.getAmountModel().setValue(*u.envAmount); }
++
++		if (u.lfoPredelay.has_value()) { target.getLfoPredelayModel().setValue(*u.lfoPredelay); }
++		if (u.lfoAttack.has_value()) { target.getLfoAttackModel().setValue(*u.lfoAttack); }
++		if (u.lfoSpeed.has_value()) { target.getLfoSpeedModel().setValue(*u.lfoSpeed); }
++		if (u.lfoAmount.has_value()) { target.getLfoAmountModel().setValue(*u.lfoAmount); }
++		if (u.lfoWave.has_value()) { target.getLfoWaveModel().setValue(*u.lfoWave); }
++		if (u.lfoX100.has_value()) { target.getX100Model().setValue(*u.lfoX100); }
++		if (u.lfoModEnvAmt.has_value()) { target.getControlEnvAmountModel().setValue(*u.lfoModEnvAmt); }
++	};
++
++	applySection(ss->getVolumeParameters(), volUpdates);
++	applySection(ss->getCutoffParameters(), cutUpdates);
++	applySection(ss->getResonanceParameters(), resUpdates);
++
++	Engine::getSong()->setModified();
++	return serializeSoundShaping(it);
 +}
 +
 +// ---------------------------------------------------------------------------
@@ -3347,11 +4259,19 @@ index 000000000..707b2f8d8
 +	setEffectWetAndEnabled(eff, wetOpt, enabledOpt);
 +	ch->m_fxChain.appendEffect(eff);
 +
-+	const auto effects = ch->m_fxChain.findChildren<Effect*>(QString(), Qt::FindDirectChildrenOnly);
-+	int effectIndex = effects.indexOf(eff);
++	const auto& effects = ch->m_fxChain.effects();
++	int effectIndex = -1;
++	for (std::size_t i = 0; i < effects.size(); ++i)
++	{
++		if (effects[i] == eff)
++		{
++			effectIndex = static_cast<int>(i);
++			break;
++		}
++	}
 +	if (effectIndex < 0)
 +	{
-+		effectIndex = effects.size() - 1;
++		effectIndex = static_cast<int>(effects.size()) - 1;
 +	}
 +
 +	Engine::getSong()->setModified();
@@ -3367,6 +4287,352 @@ index 000000000..707b2f8d8
 +	res.insert(QStringLiteral("enabled"), eff->isEnabled());
 +	res.insert(QStringLiteral("wet"), static_cast<double>(eff->wetLevel()));
 +	res.insert(QStringLiteral("params"), serializeModelParams(eff->controls()));
++	return res;
++}
++
++QJsonObject IpcDispatcher::handleMixerGetEffects(const QJsonObject& params)
++{
++	requireEngineInitialized();
++	Mixer* mixer = Engine::mixer();
++
++	const int channel = requireInt(params, QStringLiteral("channel"));
++	if (channel < 0 || channel >= static_cast<int>(mixer->numChannels()))
++	{
++		throw RpcException(RpcErrorCode::NotFound,
++			QStringLiteral("Mixer channel %1 out of range (0..%2)")
++				.arg(channel)
++				.arg(static_cast<int>(mixer->numChannels()) - 1));
++	}
++
++	MixerChannel* ch = mixer->mixerChannel(channel);
++	const auto& effects = ch->m_fxChain.effects();
++
++	QJsonArray effectsArr;
++	if (hasNonNull(params, QStringLiteral("effect_index")))
++	{
++		const int effIdx = requireInt(params, QStringLiteral("effect_index"));
++		if (effIdx < 0 || effIdx >= static_cast<int>(effects.size()) || !effects[static_cast<std::size_t>(effIdx)])
++		{
++			throw RpcException(RpcErrorCode::NotFound,
++				QStringLiteral("Effect index %1 out of range on channel %2 (count=%3)")
++					.arg(effIdx)
++					.arg(channel)
++					.arg(static_cast<int>(effects.size())));
++		}
++		effectsArr.append(serializeEffectDetailed(effects[static_cast<std::size_t>(effIdx)], effIdx));
++	}
++	else
++	{
++		for (std::size_t i = 0; i < effects.size(); ++i)
++		{
++			if (effects[i])
++			{
++				effectsArr.append(serializeEffectDetailed(effects[i], static_cast<int>(i)));
++			}
++		}
++	}
++
++	QJsonObject res;
++	res.insert(QStringLiteral("channel"), channel);
++	res.insert(QStringLiteral("channel_name"), ch->m_name);
++	res.insert(QStringLiteral("fx_enabled"), ch->m_fxChain.enabledModel().value());
++	res.insert(QStringLiteral("effects"), effectsArr);
++	return res;
++}
++
++QJsonObject IpcDispatcher::handleMixerSetEffectParams(const QJsonObject& params)
++{
++	requireEngineInitialized();
++	Mixer* mixer = Engine::mixer();
++
++	const int channel = requireInt(params, QStringLiteral("channel"));
++	if (channel < 0 || channel >= static_cast<int>(mixer->numChannels()))
++	{
++		throw RpcException(RpcErrorCode::NotFound,
++			QStringLiteral("Mixer channel %1 out of range (0..%2)")
++				.arg(channel)
++				.arg(static_cast<int>(mixer->numChannels()) - 1));
++	}
++
++	MixerChannel* ch = mixer->mixerChannel(channel);
++	const auto& effects = ch->m_fxChain.effects();
++	const int effectIndex = requireInt(params, QStringLiteral("effect_index"));
++	if (effectIndex < 0 || effectIndex >= static_cast<int>(effects.size())
++		|| !effects[static_cast<std::size_t>(effectIndex)])
++	{
++		throw RpcException(RpcErrorCode::NotFound,
++			QStringLiteral("Effect index %1 out of range on channel %2 (count=%3)")
++				.arg(effectIndex)
++				.arg(channel)
++				.arg(static_cast<int>(effects.size())));
++	}
++
++	Effect* eff = effects[static_cast<std::size_t>(effectIndex)];
++
++	std::optional<bool> enabledOpt;
++	if (hasNonNull(params, QStringLiteral("enabled")))
++	{
++		enabledOpt = optionalBool(params, QStringLiteral("enabled"), true);
++	}
++	std::optional<bool> bypassOpt;
++	if (hasNonNull(params, QStringLiteral("bypass")))
++	{
++		bypassOpt = optionalBool(params, QStringLiteral("bypass"), false);
++	}
++	if (enabledOpt.has_value() && bypassOpt.has_value() && *enabledOpt == *bypassOpt)
++	{
++		throw RpcException(RpcErrorCode::InvalidParams,
++			QStringLiteral("Conflicting 'enabled' and 'bypass' values (must be inverses)"));
++	}
++	std::optional<bool> effectiveEnabledOpt = enabledOpt;
++	if (!effectiveEnabledOpt.has_value() && bypassOpt.has_value())
++	{
++		effectiveEnabledOpt = !(*bypassOpt);
++	}
++
++	std::optional<float> wetOpt;
++	if (hasNonNull(params, QStringLiteral("wet")))
++	{
++		const double w = requireNumber(params, QStringLiteral("wet"));
++		if (w < -1.0 || w > 1.0)
++		{
++			throw RpcException(RpcErrorCode::InvalidParams, QStringLiteral("wet must be in range -1.0..1.0"));
++		}
++		wetOpt = static_cast<float>(w);
++	}
++
++	std::optional<float> autoQuitOpt;
++	const bool hasAutoQuit = hasNonNull(params, QStringLiteral("auto_quit"));
++	const bool hasAutoQuitMs = hasNonNull(params, QStringLiteral("auto_quit_ms"));
++	if (hasAutoQuit || hasAutoQuitMs)
++	{
++		double aq = 0.0;
++		if (hasAutoQuit)
++		{
++			aq = requireNumber(params, QStringLiteral("auto_quit"));
++			if (aq < 1.0 || aq > 8000.0)
++			{
++				throw RpcException(RpcErrorCode::InvalidParams,
++					QStringLiteral("auto_quit must be in range 1.0..8000.0"));
++			}
++		}
++		if (hasAutoQuitMs)
++		{
++			const double aqMs = requireNumber(params, QStringLiteral("auto_quit_ms"));
++			if (aqMs < 1.0 || aqMs > 8000.0)
++			{
++				throw RpcException(RpcErrorCode::InvalidParams,
++					QStringLiteral("auto_quit_ms must be in range 1.0..8000.0"));
++			}
++			if (hasAutoQuit && std::abs(aq - aqMs) > 1e-6)
++			{
++				throw RpcException(RpcErrorCode::InvalidParams,
++					QStringLiteral("Conflicting 'auto_quit' and 'auto_quit_ms' values"));
++			}
++			aq = aqMs;
++		}
++		autoQuitOpt = static_cast<float>(aq);
++	}
++
++	QJsonObject effectParamsMap;
++	const bool hasEffectParams = hasNonNull(params, QStringLiteral("params"));
++	if (hasEffectParams)
++	{
++		if (!params.value(QStringLiteral("params")).isObject())
++		{
++			throw RpcException(RpcErrorCode::InvalidParams, QStringLiteral("'params' must be a JSON object"));
++		}
++		effectParamsMap = params.value(QStringLiteral("params")).toObject();
++	}
++
++	QJsonArray updated;
++	QJsonArray notFound;
++	if (hasEffectParams && !effectParamsMap.isEmpty())
++	{
++		applyModelParamsMap(eff->controls(), effectParamsMap, updated, notFound);
++		if (!notFound.isEmpty())
++		{
++			throw RpcException(RpcErrorCode::NotFound,
++				QStringLiteral("One or more effect parameters were not found"),
++				QJsonObject{{QStringLiteral("not_found"), notFound}});
++		}
++	}
++
++	setEffectWetAndEnabled(eff, wetOpt, effectiveEnabledOpt);
++	if (autoQuitOpt.has_value() && eff->autoQuitModel())
++	{
++		eff->autoQuitModel()->setValue(*autoQuitOpt);
++	}
++
++	Engine::getSong()->setModified();
++
++	QJsonObject res;
++	res.insert(QStringLiteral("channel"), channel);
++	res.insert(QStringLiteral("effect_index"), effectIndex);
++	res.insert(QStringLiteral("plugin"),
++		(eff->descriptor() && eff->descriptor()->name)
++			? QString::fromUtf8(eff->descriptor()->name)
++			: QString());
++	res.insert(QStringLiteral("name"), eff->displayName());
++	res.insert(QStringLiteral("enabled"), eff->isEnabled());
++	res.insert(QStringLiteral("bypass"), !eff->isEnabled());
++	res.insert(QStringLiteral("wet"), static_cast<double>(eff->wetLevel()));
++	res.insert(QStringLiteral("auto_quit_ms"),
++		eff->autoQuitModel() ? static_cast<double>(eff->autoQuitModel()->value()) : 0.0);
++	res.insert(QStringLiteral("updated"), updated);
++	res.insert(QStringLiteral("params"), serializeModelParams(eff->controls()));
++	return res;
++}
++
++QJsonObject IpcDispatcher::handleMixerRemoveEffect(const QJsonObject& params)
++{
++	requireEngineInitialized();
++	Mixer* mixer = Engine::mixer();
++
++	const int channel = requireInt(params, QStringLiteral("channel"));
++	if (channel < 0 || channel >= static_cast<int>(mixer->numChannels()))
++	{
++		throw RpcException(RpcErrorCode::NotFound,
++			QStringLiteral("Mixer channel %1 out of range (0..%2)")
++				.arg(channel)
++				.arg(static_cast<int>(mixer->numChannels()) - 1));
++	}
++
++	MixerChannel* ch = mixer->mixerChannel(channel);
++	const auto& effects = ch->m_fxChain.effects();
++	const int effectIndex = requireInt(params, QStringLiteral("effect_index"));
++	if (effectIndex < 0 || effectIndex >= static_cast<int>(effects.size())
++		|| !effects[static_cast<std::size_t>(effectIndex)])
++	{
++		throw RpcException(RpcErrorCode::NotFound,
++			QStringLiteral("Effect index %1 out of range on channel %2 (count=%3)")
++				.arg(effectIndex)
++				.arg(channel)
++				.arg(static_cast<int>(effects.size())));
++	}
++
++	Effect* eff = effects[static_cast<std::size_t>(effectIndex)];
++	const QString removedPlugin = (eff->descriptor() && eff->descriptor()->name)
++		? QString::fromUtf8(eff->descriptor()->name)
++		: QString();
++	const QString removedName = eff->displayName();
++
++	ch->m_fxChain.removeEffect(eff);
++	delete eff;
++
++	Engine::getSong()->setModified();
++
++	QJsonObject res;
++	res.insert(QStringLiteral("ok"), true);
++	res.insert(QStringLiteral("channel"), channel);
++	res.insert(QStringLiteral("removed_index"), effectIndex);
++	res.insert(QStringLiteral("removed_plugin"), removedPlugin);
++	res.insert(QStringLiteral("removed_name"), removedName);
++	res.insert(QStringLiteral("remaining_effects"), static_cast<int>(ch->m_fxChain.effects().size()));
++	return res;
++}
++
++QJsonObject IpcDispatcher::handleMixerSetSend(const QJsonObject& params)
++{
++	requireEngineInitialized();
++	Mixer* mixer = Engine::mixer();
++	const int numChannels = static_cast<int>(mixer->numChannels());
++
++	const int fromCh = requireInt(params, QStringLiteral("from_channel"));
++	if (fromCh < 0 || fromCh >= numChannels)
++	{
++		throw RpcException(RpcErrorCode::NotFound,
++			QStringLiteral("Source mixer channel %1 out of range (0..%2)").arg(fromCh).arg(numChannels - 1));
++	}
++	const int toCh = requireInt(params, QStringLiteral("to_channel"));
++	if (toCh < 0 || toCh >= numChannels)
++	{
++		throw RpcException(RpcErrorCode::NotFound,
++			QStringLiteral("Destination mixer channel %1 out of range (0..%2)").arg(toCh).arg(numChannels - 1));
++	}
++
++	double amount = 1.0;
++	if (hasNonNull(params, QStringLiteral("amount")))
++	{
++		amount = requireNumber(params, QStringLiteral("amount"));
++		if (amount < 0.0 || amount > 1.0)
++		{
++			throw RpcException(RpcErrorCode::InvalidParams, QStringLiteral("amount must be in range 0.0..1.0"));
++		}
++	}
++
++	if (fromCh == 0)
++	{
++		throw RpcException(RpcErrorCode::InvalidState, QStringLiteral("Cannot send from Master channel 0"));
++	}
++	if (fromCh == toCh)
++	{
++		throw RpcException(RpcErrorCode::InvalidState, QStringLiteral("Cannot send channel to itself"));
++	}
++
++	const bool existed = (mixer->channelSendModel(static_cast<mix_ch_t>(fromCh), static_cast<mix_ch_t>(toCh)) != nullptr);
++	if (!existed && mixer->isInfiniteLoop(static_cast<mix_ch_t>(fromCh), static_cast<mix_ch_t>(toCh)))
++	{
++		throw RpcException(RpcErrorCode::InvalidState,
++			QStringLiteral("Send from channel %1 to channel %2 would create a routing cycle").arg(fromCh).arg(toCh));
++	}
++
++	MixerRoute* route = mixer->createChannelSend(
++		static_cast<mix_ch_t>(fromCh),
++		static_cast<mix_ch_t>(toCh),
++		static_cast<float>(amount));
++	if (!route)
++	{
++		throw RpcException(RpcErrorCode::OperationFailed,
++			QStringLiteral("Failed to create or update send from channel %1 to channel %2").arg(fromCh).arg(toCh));
++	}
++
++	syncMixerViewAllChannels();
++	Engine::getSong()->setModified();
++
++	QJsonObject res;
++	res.insert(QStringLiteral("from_channel"), fromCh);
++	res.insert(QStringLiteral("to_channel"), toCh);
++	res.insert(QStringLiteral("amount"), static_cast<double>(route->amount()->value()));
++	res.insert(QStringLiteral("created"), !existed);
++	res.insert(QStringLiteral("sends"), serializeMixerSends(mixer->mixerChannel(fromCh)));
++	return res;
++}
++
++QJsonObject IpcDispatcher::handleMixerRemoveSend(const QJsonObject& params)
++{
++	requireEngineInitialized();
++	Mixer* mixer = Engine::mixer();
++	const int numChannels = static_cast<int>(mixer->numChannels());
++
++	const int fromCh = requireInt(params, QStringLiteral("from_channel"));
++	if (fromCh < 0 || fromCh >= numChannels)
++	{
++		throw RpcException(RpcErrorCode::NotFound,
++			QStringLiteral("Source mixer channel %1 out of range (0..%2)").arg(fromCh).arg(numChannels - 1));
++	}
++	const int toCh = requireInt(params, QStringLiteral("to_channel"));
++	if (toCh < 0 || toCh >= numChannels)
++	{
++		throw RpcException(RpcErrorCode::NotFound,
++			QStringLiteral("Destination mixer channel %1 out of range (0..%2)").arg(toCh).arg(numChannels - 1));
++	}
++
++	if (!mixer->channelSendModel(static_cast<mix_ch_t>(fromCh), static_cast<mix_ch_t>(toCh)))
++	{
++		throw RpcException(RpcErrorCode::NotFound,
++			QStringLiteral("No send exists from channel %1 to channel %2").arg(fromCh).arg(toCh));
++	}
++
++	mixer->deleteChannelSend(static_cast<mix_ch_t>(fromCh), static_cast<mix_ch_t>(toCh));
++	syncMixerViewAllChannels();
++	Engine::getSong()->setModified();
++
++	QJsonObject res;
++	res.insert(QStringLiteral("ok"), true);
++	res.insert(QStringLiteral("from_channel"), fromCh);
++	res.insert(QStringLiteral("to_channel"), toCh);
++	res.insert(QStringLiteral("sends"), serializeMixerSends(mixer->mixerChannel(fromCh)));
 +	return res;
 +}
 +
@@ -3477,6 +4743,210 @@ index 000000000..707b2f8d8
 +	res.insert(QStringLiteral("user_dir"), userDir);
 +	res.insert(QStringLiteral("total_matched"), static_cast<int>(matched.size()));
 +	res.insert(QStringLiteral("samples"), samplesArr);
++	return res;
++}
++
++QJsonObject IpcDispatcher::handleAssetsListPresets(const QJsonObject& params)
++{
++	const QString searchFilter = hasNonNull(params, QStringLiteral("search"))
++		? optionalString(params, QStringLiteral("search")).trimmed()
++		: optionalString(params, QStringLiteral("query")).trimmed();
++	const QString categoryFilter = optionalString(params, QStringLiteral("category")).trimmed();
++	const QString kindFilter = optionalString(params, QStringLiteral("kind"), QStringLiteral("all")).trimmed().toLower();
++	if (kindFilter != QStringLiteral("all")
++		&& kindFilter != QStringLiteral("xpf")
++		&& kindFilter != QStringLiteral("xiz")
++		&& kindFilter != QStringLiteral("sf2"))
++	{
++		throw RpcException(RpcErrorCode::InvalidParams,
++			QStringLiteral("Invalid kind '%1'; expected 'all', 'xpf', 'xiz', or 'sf2'").arg(kindFilter));
++	}
++
++	const QString sourceFilter = optionalString(params, QStringLiteral("source"), QStringLiteral("all")).trimmed().toLower();
++	if (sourceFilter != QStringLiteral("all")
++		&& sourceFilter != QStringLiteral("factory")
++		&& sourceFilter != QStringLiteral("user")
++		&& sourceFilter != QStringLiteral("system"))
++	{
++		throw RpcException(RpcErrorCode::InvalidParams,
++			QStringLiteral("Invalid source '%1'; expected 'all', 'factory', 'user', or 'system'").arg(sourceFilter));
++	}
++
++	int limit = optionalInt(params, QStringLiteral("limit"), 100);
++	limit = std::clamp(limit, 1, 500);
++
++	const QString factoryDir = ConfigManager::inst()->factoryPresetsDir();
++	const QString userDir = ConfigManager::inst()->userPresetsDir();
++	const QString cfgSf2Dir = ConfigManager::inst()->sf2Dir();
++	const QString userSf2Dir = ConfigManager::inst()->userSf2Dir();
++	const QString sysSf2Dir1 = QStringLiteral("/usr/share/sounds/sf2");
++	const QString sysSf2Dir2 = QStringLiteral("/usr/share/soundfonts");
++
++	QJsonArray sf2DirsArr;
++	QSet<QString> seenSf2Dirs;
++	for (const QString& d : {cfgSf2Dir, userSf2Dir, sysSf2Dir1, sysSf2Dir2})
++	{
++		if (!d.isEmpty() && !seenSf2Dirs.contains(d))
++		{
++			seenSf2Dirs.insert(d);
++			sf2DirsArr.append(d);
++		}
++	}
++
++	struct PresetItem
++	{
++		QString kind;
++		QString source;
++		QString name;
++		QString category;
++		QString relativePath;
++		QString absolutePath;
++	};
++	std::vector<PresetItem> matched;
++	QSet<QString> seenCanonical;
++
++	auto considerFile = [&](const QFileInfo& fi, const QString& srcLabel, const QString& relPath,
++							bool allowXpfXiz, bool allowSf2) {
++		const QString ext = fi.suffix().toLower();
++		QString itemKind;
++		if (allowXpfXiz && ext == QStringLiteral("xpf"))
++		{
++			itemKind = QStringLiteral("xpf");
++		}
++		else if (allowXpfXiz && ext == QStringLiteral("xiz"))
++		{
++			itemKind = QStringLiteral("xiz");
++		}
++		else if (allowSf2 && (ext == QStringLiteral("sf2") || ext == QStringLiteral("sf3")))
++		{
++			itemKind = QStringLiteral("sf2");
++		}
++		else
++		{
++			return;
++		}
++
++		if (kindFilter != QStringLiteral("all") && itemKind != kindFilter)
++		{
++			return;
++		}
++
++		const QString absPath = fi.absoluteFilePath();
++		QString canon = fi.canonicalFilePath();
++		if (canon.isEmpty())
++		{
++			canon = absPath;
++		}
++		if (seenCanonical.contains(canon))
++		{
++			return;
++		}
++		seenCanonical.insert(canon);
++
++		const QString rel = QDir::fromNativeSeparators(relPath);
++		const int lastSlash = rel.lastIndexOf(QLatin1Char('/'));
++		const QString category = (lastSlash > 0) ? rel.left(lastSlash) : QString();
++		const QString name = fi.completeBaseName();
++
++		if (!categoryFilter.isEmpty())
++		{
++			const bool matchesCat = category.startsWith(categoryFilter, Qt::CaseInsensitive)
++				|| category.contains(categoryFilter, Qt::CaseInsensitive)
++				|| rel.startsWith(categoryFilter, Qt::CaseInsensitive)
++				|| rel.contains(categoryFilter, Qt::CaseInsensitive);
++			if (!matchesCat)
++			{
++				return;
++			}
++		}
++
++		if (!searchFilter.isEmpty())
++		{
++			const bool matchesSearch = fi.fileName().contains(searchFilter, Qt::CaseInsensitive)
++				|| name.contains(searchFilter, Qt::CaseInsensitive)
++				|| rel.contains(searchFilter, Qt::CaseInsensitive)
++				|| category.contains(searchFilter, Qt::CaseInsensitive);
++			if (!matchesSearch)
++			{
++				return;
++			}
++		}
++
++		matched.push_back(PresetItem{itemKind, srcLabel, name, category, rel, absPath});
++	};
++
++	auto scanDir = [&](const QString& rootPath, const QString& srcLabel, bool allowXpfXiz, bool allowSf2) {
++		const QDir rootDir(rootPath);
++		if (rootPath.isEmpty() || !rootDir.exists())
++		{
++			return;
++		}
++		QDirIterator it(rootDir.absolutePath(), QDir::Files, QDirIterator::Subdirectories);
++		while (it.hasNext())
++		{
++			const QString absPath = it.next();
++			const QFileInfo fi(absPath);
++			const QString rel = rootDir.relativeFilePath(absPath);
++			considerFile(fi, srcLabel, rel, allowXpfXiz, allowSf2);
++		}
++	};
++
++	if (sourceFilter == QStringLiteral("all") || sourceFilter == QStringLiteral("factory"))
++	{
++		scanDir(factoryDir, QStringLiteral("factory"), true, false);
++	}
++	if (sourceFilter == QStringLiteral("all") || sourceFilter == QStringLiteral("user"))
++	{
++		scanDir(userDir, QStringLiteral("user"), true, false);
++		scanDir(cfgSf2Dir, QStringLiteral("user"), false, true);
++		scanDir(userSf2Dir, QStringLiteral("user"), false, true);
++	}
++	if (sourceFilter == QStringLiteral("all") || sourceFilter == QStringLiteral("system"))
++	{
++		scanDir(sysSf2Dir1, QStringLiteral("system"), false, true);
++		scanDir(sysSf2Dir2, QStringLiteral("system"), false, true);
++#ifdef LMMS_HAVE_FLUIDSYNTH
++		const QString defaultSf2 = ConfigManager::inst()->sf2File().trimmed();
++		if (!defaultSf2.isEmpty())
++		{
++			const QFileInfo sfi(defaultSf2);
++			if (sfi.exists() && sfi.isFile())
++			{
++				considerFile(sfi, QStringLiteral("system"), sfi.fileName(), false, true);
++			}
++		}
++#endif
++	}
++
++	std::sort(matched.begin(), matched.end(), [](const PresetItem& a, const PresetItem& b) {
++		const int kc = a.kind.compare(b.kind, Qt::CaseInsensitive);
++		if (kc != 0) { return kc < 0; }
++		const int sc = a.source.compare(b.source, Qt::CaseInsensitive);
++		if (sc != 0) { return sc < 0; }
++		return a.relativePath.compare(b.relativePath, Qt::CaseInsensitive) < 0;
++	});
++
++	QJsonArray presetsArr;
++	const int count = std::min<int>(static_cast<int>(matched.size()), limit);
++	for (int i = 0; i < count; ++i)
++	{
++		const auto& p = matched[static_cast<std::size_t>(i)];
++		QJsonObject po;
++		po.insert(QStringLiteral("kind"), p.kind);
++		po.insert(QStringLiteral("source"), p.source);
++		po.insert(QStringLiteral("name"), p.name);
++		po.insert(QStringLiteral("category"), p.category);
++		po.insert(QStringLiteral("relative_path"), p.relativePath);
++		po.insert(QStringLiteral("path"), p.absolutePath);
++		presetsArr.append(po);
++	}
++
++	QJsonObject res;
++	res.insert(QStringLiteral("factory_dir"), factoryDir);
++	res.insert(QStringLiteral("user_dir"), userDir);
++	res.insert(QStringLiteral("sf2_dirs"), sf2DirsArr);
++	res.insert(QStringLiteral("total_matched"), static_cast<int>(matched.size()));
++	res.insert(QStringLiteral("presets"), presetsArr);
 +	return res;
 +}
 +
@@ -4065,10 +5535,10 @@ index b70d9fde9..94a2d43dc 100644
  	src/core/RelativePathsTest.cpp
 diff --git a/tests/src/core/IpcServerTest.cpp b/tests/src/core/IpcServerTest.cpp
 new file mode 100644
-index 000000000..bc7275882
+index 000000000..d254677a5
 --- /dev/null
 +++ b/tests/src/core/IpcServerTest.cpp
-@@ -0,0 +1,199 @@
+@@ -0,0 +1,810 @@
 +/*
 + * IpcServerTest.cpp - Protocol and server tests for LMMS Live IPC
 + *
@@ -4091,6 +5561,7 @@ index 000000000..bc7275882
 + */
 +
 +#include <QDir>
++#include <QFile>
 +#include <QFileInfo>
 +#include <QJsonArray>
 +#include <QJsonDocument>
@@ -4099,13 +5570,80 @@ index 000000000..bc7275882
 +#include <QTemporaryDir>
 +#include <QtTest>
 +
++#include <cmath>
++
++#include "AutomatableModel.h"
++#include "Effect.h"
++#include "EffectChain.h"
++#include "EffectControls.h"
 +#include "Engine.h"
++#include "InstrumentTrack.h"
++#include "Mixer.h"
 +#include "Song.h"
++#include "Track.h"
 +#include "ipc/IpcDispatcher.h"
 +#include "ipc/IpcServer.h"
 +
 +namespace
 +{
++
++class MockEffectControls : public lmms::EffectControls
++{
++public:
++	explicit MockEffectControls(lmms::Effect* eff)
++		: lmms::EffectControls(eff)
++		, m_sizeModel(0.5f, 0.0f, 1.0f, 0.01f, this, QStringLiteral("Room Size"))
++		, m_dampModel(0.25f, 0.0f, 1.0f, 0.01f, this, QStringLiteral("Damping"))
++	{
++	}
++
++	int controlCount() override { return 2; }
++	lmms::gui::EffectControlDialog* createView() override { return nullptr; }
++	void saveSettings(QDomDocument&, QDomElement&) override {}
++	void loadSettings(const QDomElement&) override {}
++	QString nodeName() const override { return QStringLiteral("mockfxcontrols"); }
++
++private:
++	lmms::FloatModel m_sizeModel;
++	lmms::FloatModel m_dampModel;
++};
++
++class MockEffect : public lmms::Effect
++{
++public:
++	static const lmms::Plugin::Descriptor& descriptorInstance()
++	{
++		static const lmms::Plugin::Descriptor desc = {
++			"mockfx",
++			"MockFX",
++			"Mock effect for IPC tests",
++			"LMMS",
++			0x0100,
++			lmms::Plugin::Type::Effect,
++			nullptr,
++			nullptr,
++			nullptr,
++		};
++		return desc;
++	}
++
++	explicit MockEffect(lmms::Model* parent)
++		: lmms::Effect(&descriptorInstance(), parent, nullptr)
++		, m_controls(this)
++	{
++	}
++
++	lmms::EffectControls* controls() override { return &m_controls; }
++
++protected:
++	ProcessStatus processImpl(lmms::SampleFrame*, const lmms::f_cnt_t) override
++	{
++		return ProcessStatus::Continue;
++	}
++
++private:
++	MockEffectControls m_controls;
++};
 +
 +QJsonObject sendRpc(QLocalSocket& sock, const QByteArray& rawLine)
 +{
@@ -4130,6 +5668,18 @@ index 000000000..bc7275882
 +		QTest::qWait(5);
 +	}
 +	return {};
++}
++
++QJsonObject callRpc(QLocalSocket& sock, int id, const QString& method, const QJsonObject& params = QJsonObject())
++{
++	QJsonObject req;
++	req.insert(QStringLiteral("jsonrpc"), QStringLiteral("2.0"));
++	req.insert(QStringLiteral("id"), id);
++	req.insert(QStringLiteral("method"), method);
++	req.insert(QStringLiteral("params"), params);
++	QByteArray line = QJsonDocument(req).toJson(QJsonDocument::Compact);
++	line.append('\n');
++	return sendRpc(sock, line);
 +}
 +
 +} // namespace
@@ -4263,6 +5813,537 @@ index 000000000..bc7275882
 +		server.stop();
 +		QVERIFY(!server.isListening());
 +		QVERIFY(!QFileInfo::exists(sockPath));
++	}
++
++	void testV2PresetsAndSoundFonts()
++	{
++		QTemporaryDir tmpDir;
++		QVERIFY(tmpDir.isValid());
++		const QString sockPath = QDir(tmpDir.path()).filePath(QStringLiteral("test-v2-presets.sock"));
++
++		lmms::ipc::IpcServer server;
++		QVERIFY(server.start(sockPath, true));
++
++		QLocalSocket client;
++		client.connectToServer(sockPath);
++		QVERIFY(client.waitForConnected(1000));
++		QCoreApplication::processEvents();
++
++		int reqId = 100;
++		const QJsonObject newResp = callRpc(client, reqId++, QStringLiteral("project.new"),
++			QJsonObject{{QStringLiteral("clear_default_tracks"), true}});
++		QCOMPARE(newResp.value("result").toObject().value("ok").toBool(), true);
++
++		// 1) assets.list_presets basic & validation
++		const QJsonObject listResp = callRpc(client, reqId++, QStringLiteral("assets.list_presets"),
++			QJsonObject{{QStringLiteral("kind"), QStringLiteral("all")}, {QStringLiteral("limit"), 25}});
++		QVERIFY(listResp.contains("result"));
++		const QJsonObject listRes = listResp.value("result").toObject();
++		QVERIFY(listRes.contains("factory_dir"));
++		QVERIFY(listRes.contains("user_dir"));
++		QVERIFY(listRes.value("sf2_dirs").isArray());
++		QVERIFY(listRes.value("presets").isArray());
++
++		const QJsonObject badKind = callRpc(client, reqId++, QStringLiteral("assets.list_presets"),
++			QJsonObject{{QStringLiteral("kind"), QStringLiteral("invalid")}});
++		QCOMPARE(badKind.value("error").toObject().value("code").toInt(), lmms::ipc::RpcErrorCode::InvalidParams);
++
++		const QJsonObject badSource = callRpc(client, reqId++, QStringLiteral("assets.list_presets"),
++			QJsonObject{{QStringLiteral("source"), QStringLiteral("bogus")}});
++		QCOMPARE(badSource.value("error").toObject().value("code").toInt(), lmms::ipc::RpcErrorCode::InvalidParams);
++
++		// 2) Create a PatternTrack (non-instrument) and an InstrumentTrack
++		const QJsonObject patResp = callRpc(client, reqId++, QStringLiteral("pattern.create"),
++			QJsonObject{{QStringLiteral("name"), QStringLiteral("Beat1")}});
++		const qint64 patTrackId = patResp.value("result").toObject().value("track_id").toVariant().toLongLong();
++		QVERIFY(patTrackId > 0);
++
++		const QJsonObject instListResp = callRpc(client, reqId++, QStringLiteral("assets.list_instruments"));
++		const QJsonArray instArr = instListResp.value("result").toObject().value("instruments").toArray();
++		QString chosenInst;
++		for (const QJsonValue& v : instArr)
++		{
++			const QString n = v.toObject().value("name").toString();
++			if (n == QStringLiteral("tripleoscillator"))
++			{
++				chosenInst = n;
++				break;
++			}
++			if (chosenInst.isEmpty() && !n.isEmpty())
++			{
++				chosenInst = n;
++			}
++		}
++
++		qint64 instTrackId = 0;
++		if (!chosenInst.isEmpty())
++		{
++			const QJsonObject trResp = callRpc(client, reqId++, QStringLiteral("track.create_instrument"),
++				QJsonObject{
++					{QStringLiteral("instrument"), chosenInst},
++					{QStringLiteral("name"), QStringLiteral("OriginalLead")},
++				});
++			instTrackId = trResp.value("result").toObject().value("track").toObject().value("id").toVariant().toLongLong();
++		}
++		else
++		{
++			auto* rawTrack = lmms::Track::create(lmms::Track::Type::Instrument, lmms::Engine::getSong());
++			rawTrack->setName(QStringLiteral("OriginalLead"));
++			instTrackId = static_cast<qint64>(rawTrack->id());
++		}
++		QVERIFY(instTrackId > 0);
++
++		// Error cases for track.load_preset
++		const QJsonObject missingTrackErr = callRpc(client, reqId++, QStringLiteral("track.load_preset"),
++			QJsonObject{{QStringLiteral("track_id"), 999999}, {QStringLiteral("path"), QStringLiteral("does_not_exist.xpf")}});
++		QCOMPARE(missingTrackErr.value("error").toObject().value("code").toInt(), lmms::ipc::RpcErrorCode::NotFound);
++
++		const QJsonObject wrongTrackErr = callRpc(client, reqId++, QStringLiteral("track.load_preset"),
++			QJsonObject{{QStringLiteral("track_id"), patTrackId}, {QStringLiteral("path"), QStringLiteral("does_not_exist.xpf")}});
++		QCOMPARE(wrongTrackErr.value("error").toObject().value("code").toInt(), lmms::ipc::RpcErrorCode::InvalidState);
++
++		const QJsonObject badBankErr = callRpc(client, reqId++, QStringLiteral("track.load_preset"),
++			QJsonObject{
++				{QStringLiteral("track_id"), instTrackId},
++				{QStringLiteral("path"), QStringLiteral("any.sf2")},
++				{QStringLiteral("bank"), 1000},
++			});
++		QCOMPARE(badBankErr.value("error").toObject().value("code").toInt(), lmms::ipc::RpcErrorCode::InvalidParams);
++
++		const QJsonObject badPatchErr = callRpc(client, reqId++, QStringLiteral("track.load_preset"),
++			QJsonObject{
++				{QStringLiteral("track_id"), instTrackId},
++				{QStringLiteral("path"), QStringLiteral("any.sf2")},
++				{QStringLiteral("patch"), 128},
++			});
++		QCOMPARE(badPatchErr.value("error").toObject().value("code").toInt(), lmms::ipc::RpcErrorCode::InvalidParams);
++
++		const QJsonObject missingFileErr = callRpc(client, reqId++, QStringLiteral("track.load_preset"),
++			QJsonObject{{QStringLiteral("track_id"), instTrackId}, {QStringLiteral("path"), QStringLiteral("/nonexistent/preset.xpf")}});
++		QCOMPARE(missingFileErr.value("error").toObject().value("code").toInt(), lmms::ipc::RpcErrorCode::NotFound);
++
++		// Unsupported extension & invalid .xpf file
++		const QString badExtPath = QDir(tmpDir.path()).filePath(QStringLiteral("note.txt"));
++		{
++			QFile f(badExtPath);
++			QVERIFY(f.open(QIODevice::WriteOnly));
++			f.write("hello");
++		}
++		const QJsonObject badExtErr = callRpc(client, reqId++, QStringLiteral("track.load_preset"),
++			QJsonObject{{QStringLiteral("track_id"), instTrackId}, {QStringLiteral("path"), badExtPath}});
++		QCOMPARE(badExtErr.value("error").toObject().value("code").toInt(), lmms::ipc::RpcErrorCode::InvalidParams);
++
++		const QString invalidXpfPath = QDir(tmpDir.path()).filePath(QStringLiteral("broken.xpf"));
++		{
++			QFile f(invalidXpfPath);
++			QVERIFY(f.open(QIODevice::WriteOnly));
++			f.write("<not-a-valid-lmms-preset/>");
++		}
++		const QJsonObject invalidXpfErr = callRpc(client, reqId++, QStringLiteral("track.load_preset"),
++			QJsonObject{{QStringLiteral("track_id"), instTrackId}, {QStringLiteral("path"), invalidXpfPath}});
++		QCOMPARE(invalidXpfErr.value("error").toObject().value("code").toInt(), lmms::ipc::RpcErrorCode::OperationFailed);
++
++		// If tripleoscillator is loaded, test a real .xpf roundtrip with preserve_name and explicit name!
++		if (chosenInst == QStringLiteral("tripleoscillator"))
++		{
++			const QString validXpfPath = QDir(tmpDir.path()).filePath(QStringLiteral("test_preset.xpf"));
++			{
++				QFile f(validXpfPath);
++				QVERIFY(f.open(QIODevice::WriteOnly));
++				f.write(
++					"<?xml version=\"1.0\"?>\n"
++					"<!DOCTYPE lmms-project>\n"
++					"<lmms-project version=\"1.0\" creator=\"LMMS\" type=\"instrumenttracksettings\">\n"
++					"  <head/>\n"
++					"  <instrumenttracksettings name=\"PresetSynth\" type=\"0\" solo=\"0\" muted=\"0\">\n"
++					"    <instrumenttrack vol=\"95\" pan=\"0\" pitch=\"0\" basenote=\"69\" fxch=\"0\">\n"
++					"      <instrument name=\"tripleoscillator\">\n"
++					"        <tripleoscillator vol0=\"50\" vol1=\"25\" vol2=\"10\"/>\n"
++					"      </instrument>\n"
++					"    </instrumenttrack>\n"
++					"  </instrumenttracksettings>\n"
++					"</lmms-project>\n");
++			}
++
++			// preserve_name = true keeps OriginalLead
++			const QJsonObject loadPreserved = callRpc(client, reqId++, QStringLiteral("track.load_preset"),
++				QJsonObject{
++					{QStringLiteral("track_id"), instTrackId},
++					{QStringLiteral("path"), validXpfPath},
++					{QStringLiteral("preserve_name"), true},
++				});
++			QVERIFY(loadPreserved.contains("result"));
++			QCOMPARE(loadPreserved.value("result").toObject().value("kind").toString(), QStringLiteral("xpf"));
++			QCOMPARE(loadPreserved.value("result").toObject().value("track").toObject().value("name").toString(),
++				QStringLiteral("OriginalLead"));
++
++			// explicit name overrides preset name
++			const QJsonObject loadNamed = callRpc(client, reqId++, QStringLiteral("track.load_preset"),
++				QJsonObject{
++					{QStringLiteral("track_id"), instTrackId},
++					{QStringLiteral("path"), validXpfPath},
++					{QStringLiteral("name"), QStringLiteral("CustomPresetTrack")},
++				});
++			QVERIFY(loadNamed.contains("result"));
++			QCOMPARE(loadNamed.value("result").toObject().value("track").toObject().value("name").toString(),
++				QStringLiteral("CustomPresetTrack"));
++		}
++
++		client.disconnectFromServer();
++		server.stop();
++	}
++
++	void testV2SoundShapingAndParamNormalization()
++	{
++		QTemporaryDir tmpDir;
++		QVERIFY(tmpDir.isValid());
++		const QString sockPath = QDir(tmpDir.path()).filePath(QStringLiteral("test-v2-shaping.sock"));
++
++		lmms::ipc::IpcServer server;
++		QVERIFY(server.start(sockPath, true));
++
++		QLocalSocket client;
++		client.connectToServer(sockPath);
++		QVERIFY(client.waitForConnected(1000));
++		QCoreApplication::processEvents();
++
++		int reqId = 200;
++		callRpc(client, reqId++, QStringLiteral("project.new"),
++			QJsonObject{{QStringLiteral("clear_default_tracks"), true}});
++
++		// Create an InstrumentTrack (use tripleoscillator if available, else raw track for sound shaping)
++		qint64 trackId = 0;
++		bool hasRealInst = false;
++		const QJsonObject instCreate = callRpc(client, reqId++, QStringLiteral("track.create_instrument"),
++			QJsonObject{
++				{QStringLiteral("instrument"), QStringLiteral("tripleoscillator")},
++				{QStringLiteral("name"), QStringLiteral("ShapedLead")},
++			});
++		if (instCreate.contains("result"))
++		{
++			trackId = instCreate.value("result").toObject().value("track").toObject().value("id").toVariant().toLongLong();
++			hasRealInst = true;
++		}
++		else
++		{
++			auto* rawTrack = lmms::Track::create(lmms::Track::Type::Instrument, lmms::Engine::getSong());
++			trackId = static_cast<qint64>(rawTrack->id());
++		}
++		QVERIFY(trackId > 0);
++
++		// 1) Initial get_sound_shaping
++		const QJsonObject getResp = callRpc(client, reqId++, QStringLiteral("instrument.get_sound_shaping"),
++			QJsonObject{{QStringLiteral("track_id"), trackId}});
++		QVERIFY(getResp.contains("result"));
++		const QJsonObject initSs = getResp.value("result").toObject();
++		QCOMPARE(initSs.value("track_id").toVariant().toLongLong(), trackId);
++		QCOMPARE(initSs.value("filter").toObject().value("enabled").toBool(), false);
++		QCOMPARE(initSs.value("filter").toObject().value("available_types").toArray().size(), 22);
++		QCOMPARE(initSs.value("volume").toObject().value("used").toBool(), false);
++
++		// 2) set_sound_shaping: filter + volume ADSR + cutoff LFO
++		const QJsonObject setResp = callRpc(client, reqId++, QStringLiteral("instrument.set_sound_shaping"),
++			QJsonObject{
++				{QStringLiteral("track_id"), trackId},
++				{QStringLiteral("filter"), QJsonObject{
++					{QStringLiteral("enabled"), true},
++					{QStringLiteral("type"), QStringLiteral("sv_low_pass")},
++					{QStringLiteral("cutoff"), 1250.0},
++					{QStringLiteral("resonance"), 2.5},
++				}},
++				{QStringLiteral("volume"), QJsonObject{
++					{QStringLiteral("envelope"), QJsonObject{
++						{QStringLiteral("attack"), 0.05},
++						{QStringLiteral("decay"), 0.3},
++						{QStringLiteral("sustain"), 0.7},
++						{QStringLiteral("release"), 0.25},
++						{QStringLiteral("amount"), 1.0},
++					}},
++				}},
++				{QStringLiteral("cutoff"), QJsonObject{
++					{QStringLiteral("lfo"), QJsonObject{
++						{QStringLiteral("speed"), 0.2},
++						{QStringLiteral("amount"), 0.5},
++						{QStringLiteral("wave"), QStringLiteral("triangle")},
++						{QStringLiteral("x100"), true},
++						{QStringLiteral("modulate_env_amount"), true},
++					}},
++				}},
++			});
++		QVERIFY(setResp.contains("result"));
++		const QJsonObject ss = setResp.value("result").toObject();
++		QCOMPARE(ss.value("filter").toObject().value("enabled").toBool(), true);
++		QCOMPARE(ss.value("filter").toObject().value("type").toInt(), 16);
++		QCOMPARE(ss.value("filter").toObject().value("type_name").toString(), QStringLiteral("SV Low-pass"));
++		QVERIFY(std::abs(ss.value("filter").toObject().value("cutoff").toDouble() - 1250.0) < 1.0);
++		QVERIFY(std::abs(ss.value("filter").toObject().value("resonance").toDouble() - 2.5) < 0.02);
++
++		QCOMPARE(ss.value("volume").toObject().value("used").toBool(), true);
++		QVERIFY(std::abs(ss.value("volume").toObject().value("envelope").toObject().value("attack").toDouble() - 0.05) < 0.005);
++		QVERIFY(std::abs(ss.value("volume").toObject().value("envelope").toObject().value("amount").toDouble() - 1.0) < 0.01);
++
++		QCOMPARE(ss.value("cutoff").toObject().value("used").toBool(), true);
++		QCOMPARE(ss.value("cutoff").toObject().value("lfo").toObject().value("wave").toString(), QStringLiteral("triangle"));
++		QCOMPARE(ss.value("cutoff").toObject().value("lfo").toObject().value("wave_index").toInt(), 1);
++		QCOMPARE(ss.value("cutoff").toObject().value("lfo").toObject().value("x100").toBool(), true);
++		QCOMPARE(ss.value("cutoff").toObject().value("lfo").toObject().value("modulate_env_amount").toBool(), true);
++
++		// Test "highpass" alias normalization -> index 1 ("Hi-pass")
++		const QJsonObject hpResp = callRpc(client, reqId++, QStringLiteral("instrument.set_sound_shaping"),
++			QJsonObject{
++				{QStringLiteral("track_id"), trackId},
++				{QStringLiteral("filter"), QJsonObject{{QStringLiteral("type"), QStringLiteral("highpass")}}},
++			});
++		QCOMPARE(hpResp.value("result").toObject().value("filter").toObject().value("type").toInt(), 1);
++		QCOMPARE(hpResp.value("result").toObject().value("filter").toObject().value("type_name").toString(),
++			QStringLiteral("Hi-pass"));
++
++		// 3) Validation & atomicity: invalid key or out-of-range must NOT mutate earlier valid fields
++		const QJsonObject badKeyResp = callRpc(client, reqId++, QStringLiteral("instrument.set_sound_shaping"),
++			QJsonObject{
++				{QStringLiteral("track_id"), trackId},
++				{QStringLiteral("filter"), QJsonObject{
++					{QStringLiteral("cutoff"), 500.0},
++					{QStringLiteral("nonexistent_field"), 1},
++				}},
++			});
++		QCOMPARE(badKeyResp.value("error").toObject().value("code").toInt(), lmms::ipc::RpcErrorCode::InvalidParams);
++
++		const QJsonObject badWaveResp = callRpc(client, reqId++, QStringLiteral("instrument.set_sound_shaping"),
++			QJsonObject{
++				{QStringLiteral("track_id"), trackId},
++				{QStringLiteral("filter"), QJsonObject{{QStringLiteral("cutoff"), 500.0}}},
++				{QStringLiteral("volume"), QJsonObject{
++					{QStringLiteral("lfo"), QJsonObject{{QStringLiteral("wave"), 6}}},
++				}},
++			});
++		QCOMPARE(badWaveResp.value("error").toObject().value("code").toInt(), lmms::ipc::RpcErrorCode::InvalidParams);
++
++		// Confirm cutoff stayed at 1250.0 (atomic rejection)
++		const QJsonObject afterBad = callRpc(client, reqId++, QStringLiteral("instrument.get_sound_shaping"),
++			QJsonObject{{QStringLiteral("track_id"), trackId}});
++		QVERIFY(std::abs(afterBad.value("result").toObject().value("filter").toObject().value("cutoff").toDouble() - 1250.0) < 1.0);
++
++		// 4) Param key normalization on instrument.set_params (stray quotes + extra whitespace)
++		if (hasRealInst)
++		{
++			const QJsonObject gpResp = callRpc(client, reqId++, QStringLiteral("instrument.get_params"),
++				QJsonObject{{QStringLiteral("track_id"), trackId}});
++			const QJsonArray pArr = gpResp.value("result").toObject().value("params").toArray();
++			QVERIFY(!pArr.isEmpty());
++
++			const QJsonObject firstParam = pArr[0].toObject();
++			const QString rawName = firstParam.value("name").toString();
++			const double lo = firstParam.value("min").toDouble();
++			const double hi = firstParam.value("max").toDouble();
++			const double targetVal = (lo + hi) * 0.5;
++
++			const QString messyKey = QStringLiteral("  \"'%1'\"  ").arg(rawName);
++			const QJsonObject spResp = callRpc(client, reqId++, QStringLiteral("instrument.set_params"),
++				QJsonObject{
++					{QStringLiteral("track_id"), trackId},
++					{QStringLiteral("params"), QJsonObject{{messyKey, targetVal}}},
++				});
++			QVERIFY(spResp.contains("result"));
++			QCOMPARE(spResp.value("result").toObject().value("updated").toArray().size(), 1);
++		}
++
++		client.disconnectFromServer();
++		server.stop();
++	}
++
++	void testV2MixerEffectsAndSends()
++	{
++		QTemporaryDir tmpDir;
++		QVERIFY(tmpDir.isValid());
++		const QString sockPath = QDir(tmpDir.path()).filePath(QStringLiteral("test-v2-mixer.sock"));
++
++		lmms::ipc::IpcServer server;
++		QVERIFY(server.start(sockPath, true));
++
++		QLocalSocket client;
++		client.connectToServer(sockPath);
++		QVERIFY(client.waitForConnected(1000));
++		QCoreApplication::processEvents();
++
++		int reqId = 300;
++		callRpc(client, reqId++, QStringLiteral("project.new"),
++			QJsonObject{{QStringLiteral("clear_default_tracks"), true}});
++
++		const int ch1 = callRpc(client, reqId++, QStringLiteral("mixer.create_channel"),
++			QJsonObject{{QStringLiteral("name"), QStringLiteral("Drums")}}).value("result").toObject().value("channel").toInt();
++		const int ch2 = callRpc(client, reqId++, QStringLiteral("mixer.create_channel"),
++			QJsonObject{{QStringLiteral("name"), QStringLiteral("ReverbBus")}}).value("result").toObject().value("channel").toInt();
++		const int ch3 = callRpc(client, reqId++, QStringLiteral("mixer.create_channel"),
++			QJsonObject{{QStringLiteral("name"), QStringLiteral("Submix")}}).value("result").toObject().value("channel").toInt();
++		QCOMPARE(ch1, 1);
++		QCOMPARE(ch2, 2);
++		QCOMPARE(ch3, 3);
++
++		// 1) mixer.list includes fx_enabled, sends, receives
++		const QJsonObject mixList1 = callRpc(client, reqId++, QStringLiteral("mixer.list"));
++		const QJsonArray chArr1 = mixList1.value("result").toObject().value("channels").toArray();
++		QVERIFY(chArr1.size() >= 4);
++		QVERIFY(chArr1[1].toObject().contains("fx_enabled"));
++		QCOMPARE(chArr1[1].toObject().value("sends").toArray().size(), 1);
++		QCOMPARE(chArr1[1].toObject().value("sends").toArray()[0].toObject().value("to_channel").toInt(), 0);
++
++		// 2) mixer.set_send create & update
++		const QJsonObject sendCreate = callRpc(client, reqId++, QStringLiteral("mixer.set_send"),
++			QJsonObject{
++				{QStringLiteral("from_channel"), ch1},
++				{QStringLiteral("to_channel"), ch2},
++				{QStringLiteral("amount"), 0.35},
++			});
++		QVERIFY(sendCreate.contains("result"));
++		QCOMPARE(sendCreate.value("result").toObject().value("created").toBool(), true);
++		QVERIFY(std::abs(sendCreate.value("result").toObject().value("amount").toDouble() - 0.35) < 0.01);
++
++		const QJsonObject sendUpdate = callRpc(client, reqId++, QStringLiteral("mixer.set_send"),
++			QJsonObject{
++				{QStringLiteral("from_channel"), ch1},
++				{QStringLiteral("to_channel"), ch2},
++				{QStringLiteral("amount"), 0.65},
++			});
++		QCOMPARE(sendUpdate.value("result").toObject().value("created").toBool(), false);
++		QVERIFY(std::abs(sendUpdate.value("result").toObject().value("amount").toDouble() - 0.65) < 0.01);
++
++		// Chain ch2 -> ch3, then verify cycle ch3 -> ch1 is rejected (-32002)
++		const QJsonObject send23 = callRpc(client, reqId++, QStringLiteral("mixer.set_send"),
++			QJsonObject{{QStringLiteral("from_channel"), ch2}, {QStringLiteral("to_channel"), ch3}, {QStringLiteral("amount"), 0.8}});
++		QVERIFY(send23.contains("result"));
++
++		const QJsonObject cycleErr = callRpc(client, reqId++, QStringLiteral("mixer.set_send"),
++			QJsonObject{{QStringLiteral("from_channel"), ch3}, {QStringLiteral("to_channel"), ch1}, {QStringLiteral("amount"), 0.5}});
++		QCOMPARE(cycleErr.value("error").toObject().value("code").toInt(), lmms::ipc::RpcErrorCode::InvalidState);
++
++		const QJsonObject masterSendErr = callRpc(client, reqId++, QStringLiteral("mixer.set_send"),
++			QJsonObject{{QStringLiteral("from_channel"), 0}, {QStringLiteral("to_channel"), ch1}});
++		QCOMPARE(masterSendErr.value("error").toObject().value("code").toInt(), lmms::ipc::RpcErrorCode::InvalidState);
++
++		const QJsonObject selfSendErr = callRpc(client, reqId++, QStringLiteral("mixer.set_send"),
++			QJsonObject{{QStringLiteral("from_channel"), ch1}, {QStringLiteral("to_channel"), ch1}});
++		QCOMPARE(selfSendErr.value("error").toObject().value("code").toInt(), lmms::ipc::RpcErrorCode::InvalidState);
++
++		const QJsonObject badAmountErr = callRpc(client, reqId++, QStringLiteral("mixer.set_send"),
++			QJsonObject{{QStringLiteral("from_channel"), ch1}, {QStringLiteral("to_channel"), ch2}, {QStringLiteral("amount"), 1.5}});
++		QCOMPARE(badAmountErr.value("error").toObject().value("code").toInt(), lmms::ipc::RpcErrorCode::InvalidParams);
++
++		// 3) mixer.remove_send
++		const QJsonObject rmSend = callRpc(client, reqId++, QStringLiteral("mixer.remove_send"),
++			QJsonObject{{QStringLiteral("from_channel"), ch1}, {QStringLiteral("to_channel"), ch2}});
++		QCOMPARE(rmSend.value("result").toObject().value("ok").toBool(), true);
++
++		const QJsonObject rmSendAgain = callRpc(client, reqId++, QStringLiteral("mixer.remove_send"),
++			QJsonObject{{QStringLiteral("from_channel"), ch1}, {QStringLiteral("to_channel"), ch2}});
++		QCOMPARE(rmSendAgain.value("error").toObject().value("code").toInt(), lmms::ipc::RpcErrorCode::NotFound);
++
++		// 4) Mixer effects inspection, param update (including quoted/spaced key normalization), and removal
++		auto* ch2ObjPtr = lmms::Engine::mixer()->mixerChannel(ch2);
++		QVERIFY(ch2ObjPtr != nullptr);
++		auto* mockEff1 = new MockEffect(&ch2ObjPtr->m_fxChain);
++		mockEff1->wetDryModel()->setValue(0.4f);
++		ch2ObjPtr->m_fxChain.appendEffect(mockEff1);
++		auto* mockEff2 = new MockEffect(&ch2ObjPtr->m_fxChain);
++		mockEff2->wetDryModel()->setValue(0.8f);
++		ch2ObjPtr->m_fxChain.appendEffect(mockEff2);
++
++		// Check mixer.list metadata
++		const QJsonObject mixList2 = callRpc(client, reqId++, QStringLiteral("mixer.list"));
++		const QJsonObject ch2Obj = mixList2.value("result").toObject().value("channels").toArray()[ch2].toObject();
++		QCOMPARE(ch2Obj.value("fx_enabled").toBool(), true);
++		QCOMPARE(ch2Obj.value("effects").toArray().size(), 2);
++		const QJsonObject eff0Summary = ch2Obj.value("effects").toArray()[0].toObject();
++		QCOMPARE(eff0Summary.value("plugin").toString(), QStringLiteral("mockfx"));
++		QCOMPARE(eff0Summary.value("bypass").toBool(), false);
++		QCOMPARE(eff0Summary.value("param_count").toInt(), 2);
++		QVERIFY(eff0Summary.contains("auto_quit_ms"));
++		QVERIFY(eff0Summary.contains("auto_quit_enabled"));
++
++		// mixer.get_effects (all + single)
++		const QJsonObject getAllEff = callRpc(client, reqId++, QStringLiteral("mixer.get_effects"),
++			QJsonObject{{QStringLiteral("channel"), ch2}});
++		QCOMPARE(getAllEff.value("result").toObject().value("effects").toArray().size(), 2);
++
++		const QJsonObject getOneEff = callRpc(client, reqId++, QStringLiteral("mixer.get_effects"),
++			QJsonObject{{QStringLiteral("channel"), ch2}, {QStringLiteral("effect_index"), 0}});
++		const QJsonArray oneArr = getOneEff.value("result").toObject().value("effects").toArray();
++		QCOMPARE(oneArr.size(), 1);
++		QCOMPARE(oneArr[0].toObject().value("index").toInt(), 0);
++		QCOMPARE(oneArr[0].toObject().value("params").toArray().size(), 2);
++
++		// mixer.set_effect_params (bypass, wet, auto_quit, plus quoted + extra-whitespace param key normalization)
++		const QJsonObject setEffResp = callRpc(client, reqId++, QStringLiteral("mixer.set_effect_params"),
++			QJsonObject{
++				{QStringLiteral("channel"), ch2},
++				{QStringLiteral("effect_index"), 0},
++				{QStringLiteral("bypass"), true},
++				{QStringLiteral("wet"), 0.25},
++				{QStringLiteral("auto_quit"), 500.0},
++				{QStringLiteral("params"), QJsonObject{
++					{QStringLiteral("  \"'Room   Size'\"  "), 0.77},
++					{QStringLiteral("'damping'"), 0.33},
++				}},
++			});
++		QVERIFY(setEffResp.contains("result"));
++		const QJsonObject setEffRes = setEffResp.value("result").toObject();
++		QCOMPARE(setEffRes.value("enabled").toBool(), false);
++		QCOMPARE(setEffRes.value("bypass").toBool(), true);
++		QVERIFY(std::abs(setEffRes.value("wet").toDouble() - 0.25) < 0.02);
++		QVERIFY(std::abs(setEffRes.value("auto_quit_ms").toDouble() - 500.0) < 101.0);
++		QCOMPARE(setEffRes.value("updated").toArray().size(), 2);
++
++		// Verify knob values actually updated
++		bool foundRoomSize = false;
++		for (const QJsonValue& pv : setEffRes.value("params").toArray())
++		{
++			if (pv.toObject().value("name").toString() == QStringLiteral("Room Size"))
++			{
++				foundRoomSize = true;
++				QVERIFY(std::abs(pv.toObject().value("value").toDouble() - 0.77) < 0.02);
++			}
++		}
++		QVERIFY(foundRoomSize);
++
++		// Conflicting enabled/bypass -> InvalidParams
++		const QJsonObject conflictErr = callRpc(client, reqId++, QStringLiteral("mixer.set_effect_params"),
++			QJsonObject{
++				{QStringLiteral("channel"), ch2},
++				{QStringLiteral("effect_index"), 0},
++				{QStringLiteral("enabled"), true},
++				{QStringLiteral("bypass"), true},
++			});
++		QCOMPARE(conflictErr.value("error").toObject().value("code").toInt(), lmms::ipc::RpcErrorCode::InvalidParams);
++
++		// Unknown param -> NotFound and atomic (wet unchanged)
++		const QJsonObject unknownParamErr = callRpc(client, reqId++, QStringLiteral("mixer.set_effect_params"),
++			QJsonObject{
++				{QStringLiteral("channel"), ch2},
++				{QStringLiteral("effect_index"), 0},
++				{QStringLiteral("wet"), 0.99},
++				{QStringLiteral("params"), QJsonObject{{QStringLiteral("NoSuchKnobXYZ"), 0.5}}},
++			});
++		QCOMPARE(unknownParamErr.value("error").toObject().value("code").toInt(), lmms::ipc::RpcErrorCode::NotFound);
++		QVERIFY(unknownParamErr.value("error").toObject().value("data").toObject().value("not_found").toArray().size() == 1);
++
++		const QJsonObject verifyAtomic = callRpc(client, reqId++, QStringLiteral("mixer.get_effects"),
++			QJsonObject{{QStringLiteral("channel"), ch2}, {QStringLiteral("effect_index"), 0}});
++		QVERIFY(std::abs(verifyAtomic.value("result").toObject().value("effects").toArray()[0].toObject().value("wet").toDouble() - 0.25) < 0.02);
++
++		// mixer.remove_effect
++		const QJsonObject rmEff = callRpc(client, reqId++, QStringLiteral("mixer.remove_effect"),
++			QJsonObject{{QStringLiteral("channel"), ch2}, {QStringLiteral("effect_index"), 0}});
++		QCOMPARE(rmEff.value("result").toObject().value("ok").toBool(), true);
++		QCOMPARE(rmEff.value("result").toObject().value("removed_index").toInt(), 0);
++		QCOMPARE(rmEff.value("result").toObject().value("removed_plugin").toString(), QStringLiteral("mockfx"));
++		QCOMPARE(rmEff.value("result").toObject().value("remaining_effects").toInt(), 1);
++
++		const QJsonObject rmEffOob = callRpc(client, reqId++, QStringLiteral("mixer.remove_effect"),
++			QJsonObject{{QStringLiteral("channel"), ch2}, {QStringLiteral("effect_index"), 5}});
++		QCOMPARE(rmEffOob.value("error").toObject().value("code").toInt(), lmms::ipc::RpcErrorCode::NotFound);
++
++		client.disconnectFromServer();
++		server.stop();
 +	}
 +};
 +

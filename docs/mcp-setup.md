@@ -150,23 +150,24 @@ Verify in Claude Code with `/mcp` or `claude mcp list`.
 
 ---
 
-## Exposed MCP Tools (31 Tools)
+## Exposed MCP Tools (42 Tools)
 
-All 31 JSON-RPC 2.0 methods from [`docs/ipc-protocol.md`](./ipc-protocol.md) are exposed:
+All 40 JSON-RPC 2.0 methods from [`docs/ipc-protocol.md`](./ipc-protocol.md) plus 2 local pure-Python audio mix analysis tools are exposed:
 
 | Category | Tools |
 |----------|-------|
 | **System & State (2)** | `lmms_ping`, `lmms_get_state` |
 | **Transport (4)** | `lmms_transport_play`, `lmms_transport_stop`, `lmms_set_tempo`, `lmms_set_time_signature` |
 | **Project (4)** | `lmms_project_new`, `lmms_project_open`, `lmms_project_save`, `lmms_project_render` |
-| **Tracks (4)** | `lmms_track_list`, `lmms_track_create_instrument`, `lmms_track_update`, `lmms_track_delete` |
-| **Instrument Params (2)** | `lmms_instrument_get_params`, `lmms_instrument_set_params` |
+| **Tracks & Presets (5)** | `lmms_track_list`, `lmms_track_create_instrument`, `lmms_track_update`, `lmms_track_delete`, `lmms_track_load_preset` |
+| **Instrument Params & Sound Shaping (4)** | `lmms_instrument_get_params`, `lmms_instrument_set_params`, `lmms_instrument_get_sound_shaping`, `lmms_instrument_set_sound_shaping` |
 | **Clips & Notes (5)** | `lmms_clip_list`, `lmms_clip_create`, `lmms_clip_get_notes`, `lmms_clip_set_notes`, `lmms_clip_delete` |
 | **Patterns / Sequencer (3)** | `lmms_pattern_list`, `lmms_pattern_create`, `lmms_pattern_set_steps` |
-| **Mixer & Effects (4)** | `lmms_mixer_list`, `lmms_mixer_create_channel`, `lmms_mixer_set_channel`, `lmms_mixer_add_effect` |
-| **Asset Discovery (3)** | `lmms_assets_list_samples`, `lmms_assets_list_instruments`, `lmms_assets_list_effects` |
+| **Mixer, Effects & Sends (9)** | `lmms_mixer_list`, `lmms_mixer_create_channel`, `lmms_mixer_set_channel`, `lmms_mixer_add_effect`, `lmms_mixer_get_effects`, `lmms_mixer_set_effect_params`, `lmms_mixer_remove_effect`, `lmms_mixer_set_send`, `lmms_mixer_remove_send` |
+| **Asset Discovery (4)** | `lmms_assets_list_samples`, `lmms_assets_list_instruments`, `lmms_assets_list_effects`, `lmms_assets_list_presets` |
+| **Audio Mix Analysis (2)** | `lmms_analyze_audio`, `lmms_render_and_analyze` |
 
-### Key LMMS Timing & Pitch Conventions
+### Key LMMS Timing, Pitch & Sound-Shaping Conventions
 
 - **Ticks (4/4 time):** `1 bar = 192 ticks`, `quarter note (beat) = 48 ticks`, `eighth = 24 ticks`, `16th step = 12 ticks` (16 steps/bar).
 - **Note names & MIDI keys:** Tools accept both MIDI integers (`0..127`) and scientific pitch names (`"C4"` = `60`, `"A4"` = `69`, `"F#3"` = `54`, `"Bb2"` = `46`).
@@ -174,6 +175,10 @@ All 31 JSON-RPC 2.0 methods from [`docs/ipc-protocol.md`](./ipc-protocol.md) are
 - **Volume scales:**
   - `InstrumentTrack` & `Note` volume: `0..200` (default `100`), panning `-100..100`
   - `MixerChannel` volume: `0.0..2.0` (default `1.0` = 100% / 0 dB)
+  - Mixer send `amount`: `0.0..1.0` (default `1.0`)
+- **Sound Shaping ADSR (`lmms_instrument_set_sound_shaping`):** In LMMS, an envelope/LFO target (`volume`, `cutoff`, `resonance`) is inactive (`used=false`) whenever **both** `envelope.amount == 0` and `lfo.amount == 0`. Always set a non-zero `envelope.amount` (e.g. `1.0`) for ADSR changes to take audible effect.
+- **Presets & SoundFonts:** `lmms_assets_list_presets` scans factory/user `.xpf`/`.xiz` presets and factory/user/system `.sf2`/`.sf3` SoundFonts. `lmms_track_load_preset` loads them onto an existing `InstrumentTrack` (with optional `bank` `0..999` and `patch` `0..127` for SoundFonts).
+- **Audio Mix Analysis:** `lmms_analyze_audio` and `lmms_render_and_analyze` analyze WAV files locally in pure Python (no external DSP packages required) and return peak/true-peak/RMS/integrated LUFS, crest factor, clipping, L/R balance, stereo correlation, mid/side ratio, 6-band spectral balance (`sub`, `bass`, `low_mid`, `mid`, `high_mid`, `high`), actionable `warnings`, and a plain-text `summary`.
 
 ---
 
@@ -210,16 +215,22 @@ Under the hood, the agent executes this clean sequence of MCP tool calls:
    - `lmms_pattern_set_steps(track_id=<snare_id>, steps="---- x--- ---- x---")`
    - `lmms_pattern_set_steps(track_id=<hat_id>, steps="x-x- x-x- x-x- x-xx")`
 
-6. **Add a Song Editor bassline using note names**
+6. **Add a Song Editor bassline, load a preset, and shape ADSR/filter**
+   - `lmms_assets_list_presets(search="bass", kind="xpf")`
    - `lmms_track_create_instrument(container="song", instrument="tripleoscillator", name="Sub Bass", volume=85)`
+   - `lmms_track_load_preset(track_id=<bass_id>, path="TripleOscillator/DirtyReece.xpf", name="Sub Bass")`
+   - `lmms_instrument_set_sound_shaping(track_id=<bass_id>, filter={"enabled": True, "type": "low-pass", "cutoff": 900.0, "resonance": 1.2}, volume={"envelope": {"attack": 0.02, "decay": 0.35, "sustain": 0.6, "release": 0.2, "amount": 1.0}})`
    - `lmms_clip_create(track_id=<bass_id>, start_bar=0, length_bars=4, name="C Minor Bass")`
    - `lmms_clip_set_notes(clip_id=<clip_id>, notes=[{"pos": 0, "length": 144, "key": "C2", "volume": 110}, {"pos": 144, "length": 48, "key": "Eb2"}, {"pos": 192, "length": 144, "key": "G2"}, {"pos": 336, "length": 48, "key": "F2"}])`
 
-7. **Audition live, save, and export**
-   - `lmms_transport_play(mode="song", pos_ticks=0)`
-   - `lmms_transport_stop()`
+7. **Create a parallel Reverb Send bus, tweak effects, save, and render + analyze**
+   - `lmms_mixer_create_channel(name="Reverb Return", volume=0.8)` → returns `channel: 2`
+   - `lmms_mixer_add_effect(channel=2, effect="reverbsc", wet=1.0)`
+   - `lmms_mixer_get_effects(channel=2)` → inspect effect knobs
+   - `lmms_mixer_set_effect_params(channel=2, effect_index=0, params={"Size": 0.78})`
+   - `lmms_mixer_set_send(from_channel=1, to_channel=2, amount=0.25)`
    - `lmms_project_save(path="/tmp/boombap.mmpz")`
-   - `lmms_project_render(output_path="/tmp/boombap.wav", format="wav", sample_rate=44100)`
+   - `lmms_render_and_analyze(output_path="/tmp/boombap.wav", sample_rate=44100)` → renders WAV and reports LUFS, peak/RMS, stereo correlation, 6-band spectral balance, and mix warnings
 
 ---
 
@@ -237,7 +248,17 @@ uv run lmms-ipc socket
 uv run lmms-ipc ping
 uv run lmms-ipc state
 
-# Call any JSON-RPC method
+# Presets, Sound Shaping, Mixer Effects/Sends & Local WAV Analysis (v2)
+uv run lmms-ipc presets --search bass --kind xpf
+uv run lmms-ipc load-preset 1042 TripleOscillator/DirtyReece.xpf --name "Reece"
+uv run lmms-ipc sound-shaping 1042
+uv run lmms-ipc sound-shaping 1042 --set '{"filter":{"enabled":true,"cutoff":900.0}}'
+uv run lmms-ipc mixer-effects 1
+uv run lmms-ipc mixer-send 1 2 --amount 0.35
+uv run lmms-ipc mixer-send 1 2 --remove
+uv run lmms-ipc analyze /tmp/boombap.wav
+
+# Call any JSON-RPC method directly
 uv run lmms-ipc call transport.set_tempo '{"bpm": 124}'
 uv run lmms-ipc call track.list '{"container": "all"}'
 uv run lmms-ipc call pattern.set_steps '{"track_id": 1042, "steps": "x---x---x---x---"}'
@@ -258,5 +279,7 @@ uv run lmms-ipc --socket /tmp/lmms-smoke.sock ping
 | `LMMS IPC socket not found at '...'` | LMMS is not running (or was started with `--no-ipc` / a different `--ipc-socket`). Start LMMS in GUI mode or align `LMMS_IPC_SOCKET` / `--socket`. |
 | `Connection refused on LMMS IPC socket` | A previous LMMS process crashed leaving a stale socket file. Restarting LMMS automatically cleans up stale sockets before binding. |
 | Drum sample plays too high or too low | `AudioFileProcessor` plays at original pitch on `key=69` (`"A4"`), not `60` (`"C4"`). Keep `base_note=69` and use `key="A4"` (or omit `key` in `lmms_pattern_set_steps`). |
+| Sound Shaping ADSR has no audible effect | In LMMS, an envelope is disabled (`used: false`) when both `envelope.amount == 0` and `lfo.amount == 0`. Set `envelope.amount` to a non-zero value (e.g. `1.0`). |
 | Mixer channel sounds way too loud or silent | Mixer channel volume is `0.0..2.0` (`1.0` = 0 dB), whereas `InstrumentTrack` volume is `0..200` (`100` = 0 dB). |
+| `mixer.set_send` fails with `-32002` | Master (channel `0`) cannot send to other channels, self-sends are forbidden, and routing cycles are rejected. |
 | `project.render` fails with `-32002` | Either a render is already running, or the Song Editor timeline has zero bars of content (place at least one `PatternClip` or `MidiClip` on the Song timeline). |

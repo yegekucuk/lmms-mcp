@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import tempfile
+from pathlib import Path
 from typing import Any, Literal
 
 try:
@@ -12,6 +14,7 @@ except ImportError:  # pragma: no cover - fallback for mcp 1.x
     from mcp.server.fastmcp import FastMCP  # type: ignore[no-redef]
     from mcp.server.fastmcp.exceptions import ToolError  # type: ignore[no-redef]
 
+from lmms_mcp.audio_analysis import AudioAnalysisError, analyze_wav
 from lmms_mcp.client import DEFAULT_TIMEOUT, RENDER_TIMEOUT, LmmsClient, LmmsIpcError
 from lmms_mcp.music import normalize_note, normalize_steps, parse_note_key
 
@@ -28,10 +31,10 @@ Key LMMS conventions:
   * MixerChannel volume: 0.0..2.0 (default 1.0 = 100% / 0 dB)
 - Beatmaking workflow:
   1. Call lmms_ping / lmms_get_state to inspect the session.
-  2. Discover built-in drums/synths with lmms_assets_list_samples and lmms_assets_list_instruments.
+  2. Discover built-in drums/synths/presets with lmms_assets_list_samples, lmms_assets_list_instruments, and lmms_assets_list_presets.
   3. Create drum tracks in container="pattern" (e.g. instrument="audiofileprocessor" with sample_path="drums/kick01.ogg"), program grooves with lmms_pattern_set_steps, and place patterns onto the Song timeline with lmms_pattern_create(place_at_bar=..., length_bars=...) or lmms_clip_create on the PatternTrack.
-  4. Create melodic/bass tracks in container="song" (or "pattern"), add clips with lmms_clip_create, and write melodies/chords with lmms_clip_set_notes.
-  5. Route tracks to mixer channels (lmms_mixer_create_channel, lmms_track_update), add effects (lmms_mixer_add_effect), audition live (lmms_transport_play), save (lmms_project_save), and export audio (lmms_project_render).
+  4. Create melodic/bass tracks in container="song" (or "pattern"), load presets/SoundFonts with lmms_track_load_preset, shape ADSR/filter/LFO with lmms_instrument_set_sound_shaping (remember: envelope.amount must be non-zero for ADSR to take effect!), add clips with lmms_clip_create, and write melodies/chords with lmms_clip_set_notes.
+  5. Route tracks to mixer channels (lmms_mixer_create_channel, lmms_track_update), manage effects and parallel sends (lmms_mixer_add_effect, lmms_mixer_get_effects, lmms_mixer_set_effect_params, lmms_mixer_remove_effect, lmms_mixer_set_send, lmms_mixer_remove_send), audition live (lmms_transport_play), save (lmms_project_save), and render + analyze mix balance (lmms_project_render, lmms_analyze_audio, lmms_render_and_analyze).
 """
 
 
@@ -319,6 +322,47 @@ def create_server(
         """Delete a track safely from its container (Song Editor or PatternStore)."""
         return _call("track.delete", {"track_id": track_id})
 
+    @mcp.tool()
+    def lmms_track_load_preset(
+        track_id: int,
+        path: str,
+        bank: int | None = None,
+        patch: int | None = None,
+        preserve_name: bool = False,
+        name: str | None = None,
+    ) -> dict[str, Any]:
+        """Load a factory/user preset (.xpf, .xiz) or SoundFont (.sf2/.sf3) onto an InstrumentTrack.
+
+        Supports:
+          - `.xpf` / `.xml`: replaces the track's instrument via LMMS InstrumentTrackSettings while
+            preserving mute, solo, and mixer channel routing.
+          - `.sf2` / `.sf3`: ensures `sf2player` is loaded, loads the SoundFont, and optionally
+            selects `bank` (0..999) and `patch` (0..127).
+          - `.xiz`: ensures `zynaddsubfx` is loaded and loads the ZynAddSubFX preset.
+
+        Use `lmms_assets_list_presets` to discover available factory, user, and system presets/SoundFonts.
+
+        Args:
+            track_id: Target InstrumentTrack ID.
+            path: Absolute path or relative path inside factory/user preset or SF2 directories
+                (e.g. "TripleOscillator/DirtyReece.xpf").
+            bank: Optional SoundFont bank number 0..999 (for .sf2/.sf3).
+            patch: Optional SoundFont patch/program number 0..127 (for .sf2/.sf3).
+            preserve_name: If True, restores the previous track name after loading (default False).
+            name: Optional explicit custom track name applied after load (overrides preserve_name).
+        """
+        params = _drop_none(
+            {
+                "track_id": track_id,
+                "path": path,
+                "bank": bank,
+                "patch": patch,
+                "preserve_name": preserve_name,
+                "name": name,
+            }
+        )
+        return _call("track.load_preset", params)
+
     # ------------------------------------------------------------------
     # 3.5 Instrument Parameters
     # ------------------------------------------------------------------
@@ -335,7 +379,7 @@ def create_server(
     @mcp.tool()
     def lmms_instrument_set_params(
         track_id: int,
-        params: dict[str, float | int | bool] | None = None,
+        params: dict[str, float | int | bool | str] | None = None,
         sample_path: str | None = None,
         preserve_name: bool = True,
     ) -> dict[str, Any]:
@@ -344,7 +388,7 @@ def create_server(
         Args:
             track_id: Target InstrumentTrack ID.
             params: Map of parameter name (case-insensitive match on `name` or `full_name`,
-                or stringified model `id` from lmms_instrument_get_params) to numeric/bool value.
+                or stringified model `id` from lmms_instrument_get_params) to numeric/bool/option value.
             sample_path: Optional file path to load via Plugin::loadFile() (e.g. .ogg/.wav/.ds/.sf2).
             preserve_name: Keep existing track name after loadFile() (default True).
         """
@@ -357,6 +401,60 @@ def create_server(
             }
         )
         return _call("instrument.set_params", rpc_params)
+
+    @mcp.tool()
+    def lmms_instrument_get_sound_shaping(track_id: int) -> dict[str, Any]:
+        """Inspect per-track Sound Shaping: filter, ADSR envelopes, and LFOs (volume, cutoff, resonance).
+
+        Returns the track's filter state (`enabled`, `type`, `type_name`, `available_types`, `cutoff`,
+        `resonance`) plus `volume`, `cutoff`, and `resonance` envelope/LFO blocks and their `used` flags.
+
+        Args:
+            track_id: Target InstrumentTrack ID.
+        """
+        return _call("instrument.get_sound_shaping", {"track_id": track_id})
+
+    @mcp.tool()
+    def lmms_instrument_set_sound_shaping(
+        track_id: int,
+        filter: dict[str, Any] | None = None,
+        volume: dict[str, Any] | None = None,
+        cutoff: dict[str, Any] | None = None,
+        resonance: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Update per-track Sound Shaping: filter, ADSR envelopes, and/or LFOs (partial update).
+
+        CRITICAL LMMS BEHAVIOR:
+        In LMMS, an envelope/LFO target (`volume`, `cutoff`, or `resonance`) is inactive (`used=False`)
+        whenever BOTH `envelope.amount == 0` AND `lfo.amount == 0`. To make ADSR settings take audible
+        effect, you MUST set a non-zero `envelope.amount` (typically `1.0`).
+
+        Args:
+            track_id: Target InstrumentTrack ID.
+            filter: Optional dict with any of:
+                - `enabled`: bool
+                - `type`: int 0..21 or case-insensitive filter name (e.g. "low-pass", "hi-pass", "moog")
+                - `cutoff`: float 1.0..14000.0 (Hz)
+                - `resonance`: float 0.01..10.0 (Q)
+            volume: Optional dict with `envelope` and/or `lfo`:
+                - `envelope`: `predelay` (0..2), `attack` (0..2), `hold` (0..2), `decay` (0..2),
+                  `sustain` (0..1), `release` (0..2), `amount` (-1..1; set non-zero e.g. 1.0 to enable!)
+                - `lfo`: `predelay` (0..1), `attack` (0..1), `speed` (0.001..1), `amount` (-1..1),
+                  `wave` (0..5 or "sine"|"triangle"|"saw"|"square"|"user"|"random"),
+                  `x100` (bool), `modulate_env_amount` (bool)
+            cutoff: Optional dict with the same `envelope` / `lfo` schema (modulates filter cutoff).
+            resonance: Optional dict with the same `envelope` / `lfo` schema (modulates filter resonance).
+        """
+        params = _drop_none(
+            {
+                "track_id": track_id,
+                "filter": filter,
+                "volume": volume,
+                "cutoff": cutoff,
+                "resonance": resonance,
+            }
+        )
+        return _call("instrument.set_sound_shaping", params)
 
     # ------------------------------------------------------------------
     # 3.6 Clips & Notes
@@ -540,8 +638,10 @@ def create_server(
 
     @mcp.tool()
     def lmms_mixer_list() -> dict[str, Any]:
-        """List all mixer channels (0 = Master, 1..N-1 = insert channels) and their effect chains.
+        """List all mixer channels (0 = Master, 1..N-1 = insert channels), sends/receives, and effect chains.
 
+        Each channel includes `fx_enabled`, `sends`, `receives`, and DSP-ordered `effects` metadata
+        (`enabled`, `bypass`, `wet`, `auto_quit_ms`, `auto_quit_enabled`, `param_count`).
         Note: Mixer channel volume is 0.0..2.0 (1.0 = 100% / 0 dB), unlike track volume (0..200).
         """
         return _call("mixer.list")
@@ -598,7 +698,7 @@ def create_server(
         subplugin: str | None = None,
         wet: float | None = None,
         enabled: bool | None = None,
-        params: dict[str, float | int | bool] | None = None,
+        params: dict[str, float | int | bool | str] | None = None,
     ) -> dict[str, Any]:
         """Append an audio effect to a mixer channel's effect chain.
 
@@ -623,6 +723,112 @@ def create_server(
             }
         )
         return _call("mixer.add_effect", rpc_params)
+
+    @mcp.tool()
+    def lmms_mixer_get_effects(
+        channel: int,
+        effect_index: int | None = None,
+    ) -> dict[str, Any]:
+        """Inspect effects and their automatable control parameters on a mixer channel.
+
+        Args:
+            channel: Target mixer channel index (0 = Master, 1..N-1 = insert).
+            effect_index: Optional 0-based effect slot index to inspect only one effect.
+        """
+        params = _drop_none({"channel": channel, "effect_index": effect_index})
+        return _call("mixer.get_effects", params)
+
+    @mcp.tool()
+    def lmms_mixer_set_effect_params(
+        channel: int,
+        effect_index: int,
+        enabled: bool | None = None,
+        bypass: bool | None = None,
+        wet: float | None = None,
+        auto_quit: float | None = None,
+        params: dict[str, float | int | bool | str] | None = None,
+    ) -> dict[str, Any]:
+        """Modify an existing mixer effect's state, wet/dry mix, auto-quit decay, and control params.
+
+        Args:
+            channel: Target mixer channel index (0 = Master, 1..N-1 = insert).
+            effect_index: 0-based effect index in the channel's effect chain.
+            enabled: Optional enabled state (True = active, False = bypassed).
+            bypass: Optional bypass state (inverse of enabled; do not pass conflicting values).
+            wet: Optional wet/dry mix (-1.0..1.0).
+            auto_quit: Optional auto-quit decay time in milliseconds (1.0..8000.0).
+            params: Optional map of effect control names/IDs -> numeric/bool/combobox values
+                (discovered via `lmms_mixer_get_effects`).
+        """
+        rpc_params = _drop_none(
+            {
+                "channel": channel,
+                "effect_index": effect_index,
+                "enabled": enabled,
+                "bypass": bypass,
+                "wet": wet,
+                "auto_quit": auto_quit,
+                "params": params,
+            }
+        )
+        return _call("mixer.set_effect_params", rpc_params)
+
+    @mcp.tool()
+    def lmms_mixer_remove_effect(
+        channel: int,
+        effect_index: int,
+    ) -> dict[str, Any]:
+        """Remove an audio effect from a mixer channel's effect chain by index.
+
+        Args:
+            channel: Target mixer channel index (0 = Master, 1..N-1 = insert).
+            effect_index: 0-based index of the effect to remove.
+        """
+        return _call(
+            "mixer.remove_effect",
+            {"channel": channel, "effect_index": effect_index},
+        )
+
+    @mcp.tool()
+    def lmms_mixer_set_send(
+        from_channel: int,
+        to_channel: int,
+        amount: float = 1.0,
+    ) -> dict[str, Any]:
+        """Create or update a mixer send route from one insert channel to another channel.
+
+        Note: Master (channel 0) cannot send to other channels, self-sends are disallowed,
+        and routing cycles are rejected. Insert channels start with a default send to Master (0).
+
+        Args:
+            from_channel: Source insert channel index (>= 1).
+            to_channel: Destination channel index (0 = Master or another insert channel).
+            amount: Send gain amount 0.0..1.0 (default 1.0).
+        """
+        return _call(
+            "mixer.set_send",
+            {
+                "from_channel": from_channel,
+                "to_channel": to_channel,
+                "amount": amount,
+            },
+        )
+
+    @mcp.tool()
+    def lmms_mixer_remove_send(
+        from_channel: int,
+        to_channel: int,
+    ) -> dict[str, Any]:
+        """Remove an existing mixer send route between two channels.
+
+        Args:
+            from_channel: Source insert channel index (>= 1).
+            to_channel: Destination channel index.
+        """
+        return _call(
+            "mixer.remove_send",
+            {"from_channel": from_channel, "to_channel": to_channel},
+        )
 
     # ------------------------------------------------------------------
     # 3.9 Asset Discovery
@@ -681,6 +887,136 @@ def create_server(
             }
         )
         return _call("assets.list_effects", params)
+
+    @mcp.tool()
+    def lmms_assets_list_presets(
+        search: str | None = None,
+        category: str | None = None,
+        kind: Literal["all", "xpf", "xiz", "sf2"] = "all",
+        source: Literal["all", "factory", "user", "system"] = "all",
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        """List factory, user, and system presets (.xpf, .xiz) and SoundFonts (.sf2/.sf3).
+
+        Args:
+            search: Optional case-insensitive substring match on filename, relative path, or category.
+            category: Optional case-insensitive prefix/substring match on category/relative path
+                (e.g. "TripleOscillator", "ZynAddSubFX/Bass").
+            kind: "all" (default) | "xpf" | "xiz" | "sf2" ("sf2" matches both .sf2 and .sf3).
+            source: "all" (default) | "factory" | "user" | "system".
+            limit: Maximum number of results (default 100, max 500).
+        """
+        params = _drop_none(
+            {
+                "search": search,
+                "category": category,
+                "kind": kind,
+                "source": source,
+                "limit": limit,
+            }
+        )
+        return _call("assets.list_presets", params)
+
+    # ------------------------------------------------------------------
+    # 3.10 Audio Mix Analysis (Local Pure-Python DSP)
+    # ------------------------------------------------------------------
+
+    @mcp.tool()
+    def lmms_analyze_audio(path: str) -> dict[str, Any]:
+        """Analyze a rendered WAV audio file for loudness, dynamics, stereo image, and 6-band spectral balance.
+
+        Runs locally in pure Python (no LMMS IPC connection required). Supports 8/16/24/32-bit PCM
+        and 32/64-bit IEEE float WAVs (mono or stereo).
+
+        Returns metadata (`sample_rate`, `channels`, `duration_seconds`, `is_silent`), loudness &
+        dynamics (`peak_dbfs`, `true_peak_approx_dbfs`, `rms_dbfs`, `integrated_lufs`,
+        `crest_factor_db`, `clipped_samples`, `clipped_ratio`), `stereo` (`lr_balance_db`,
+        `stereo_correlation`, `mid_side_ratio_db`, or null for mono), 6-band `spectral_balance`
+        (`sub`, `bass`, `low_mid`, `mid`, `high_mid`, `high`), actionable `warnings`, and `summary`.
+
+        Args:
+            path: Path to the WAV file on disk.
+        """
+        try:
+            return analyze_wav(path)
+        except (FileNotFoundError, AudioAnalysisError, OSError, ValueError) as exc:
+            raise ToolError(str(exc)) from exc
+
+    @mcp.tool()
+    def lmms_render_and_analyze(
+        output_path: str | None = None,
+        sample_rate: int | None = None,
+        bit_depth: int | None = None,
+        loop: bool = False,
+        cleanup: bool | None = None,
+    ) -> dict[str, Any]:
+        """Render the current LMMS project to WAV and immediately analyze its mix metrics.
+
+        Convenience tool that combines `lmms_project_render` (in uncompressed WAV format) and
+        `lmms_analyze_audio` in a single step so you can inspect loudness (LUFS/RMS/peak),
+        clipping, stereo correlation, 6-band EQ balance, and mix warnings right after editing.
+
+        Args:
+            output_path: Optional destination `.wav` path. If omitted, renders to a temporary WAV
+                file and deletes it automatically after analysis (unless `cleanup=False`).
+            sample_rate: Optional 44100 | 48000 | 88200 | 96000 | 176400 | 192000 (default 44100).
+            bit_depth: Optional 16 | 24 | 32 (32 = IEEE float; default 16).
+            loop: If True, exports as a seamless loop (default False).
+            cleanup: Whether to delete the WAV file after analysis. Defaults to True when
+                `output_path` is omitted, and False when an explicit `output_path` is supplied.
+        """
+        is_temp = output_path is None
+        should_cleanup = is_temp if cleanup is None else cleanup
+
+        if output_path is not None:
+            target_path = Path(output_path)
+            if target_path.suffix and target_path.suffix.lower() != ".wav":
+                raise ToolError(
+                    f"lmms_render_and_analyze requires a '.wav' output_path, got '{output_path}'."
+                )
+            render_path_str = str(target_path)
+        else:
+            with tempfile.NamedTemporaryFile(
+                prefix="lmms-analyze-", suffix=".wav", delete=False
+            ) as tmp:
+                render_path_str = tmp.name
+
+        cleaned_up = False
+        try:
+            render_params = _drop_none(
+                {
+                    "output_path": render_path_str,
+                    "format": "wav",
+                    "sample_rate": sample_rate,
+                    "bit_depth": bit_depth,
+                    "loop": loop,
+                }
+            )
+            render_result = _call(
+                "project.render",
+                render_params,
+                call_timeout=max(timeout, RENDER_TIMEOUT),
+            )
+            rendered_file = str(render_result.get("output_path") or render_path_str)
+            try:
+                analysis_result = analyze_wav(rendered_file)
+            except (FileNotFoundError, AudioAnalysisError, OSError, ValueError) as exc:
+                raise ToolError(f"Rendered audio analysis failed: {exc}") from exc
+        finally:
+            if should_cleanup:
+                p = Path(render_path_str)
+                if p.exists():
+                    try:
+                        p.unlink()
+                        cleaned_up = True
+                    except OSError:
+                        pass
+
+        return {
+            "render": render_result,
+            "analysis": analysis_result,
+            "cleaned_up": cleaned_up,
+        }
 
     return mcp
 

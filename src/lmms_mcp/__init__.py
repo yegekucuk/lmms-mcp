@@ -1,5 +1,10 @@
 """LMMS Live IPC JSON-RPC client, CLI, and MCP server."""
 
+from lmms_mcp.audio_analysis import (
+    SPECTRAL_BANDS,
+    AudioAnalysisError,
+    analyze_wav,
+)
 from lmms_mcp.client import (
     DEFAULT_TIMEOUT,
     MAX_LINE_BYTES,
@@ -25,6 +30,7 @@ from lmms_mcp.music import (
 )
 
 __all__ = [
+    "AudioAnalysisError",
     "DEFAULT_BASE_KEY",
     "DEFAULT_MIDDLE_C",
     "DEFAULT_TIMEOUT",
@@ -35,10 +41,12 @@ __all__ = [
     "LmmsRpcError",
     "MAX_LINE_BYTES",
     "RENDER_TIMEOUT",
+    "SPECTRAL_BANDS",
     "TICKS_PER_BAR",
     "TICKS_PER_BEAT",
     "TICKS_PER_EIGHTH",
     "TICKS_PER_STEP",
+    "analyze_wav",
     "midi_to_note_name",
     "normalize_note",
     "normalize_steps",

@@ -41,6 +41,190 @@ class MockLmmsServer:
     def register(self, method: str, fn: HandlerFn) -> None:
         self.handlers[method] = fn
 
+    def register_v2_handlers(self) -> None:
+        """Register realistic v2 canned handlers for preset, sound shaping, and mixer tests."""
+        self.register(
+            "assets.list_presets",
+            lambda _m, p, _id: {
+                "factory_dir": "/path/to/lmms/data/presets/",
+                "user_dir": "/path/to/user/lmms/presets/",
+                "sf2_dirs": ["/usr/share/sounds/sf2"],
+                "total_matched": 1,
+                "presets": [
+                    {
+                        "kind": p.get("kind") if p.get("kind") not in (None, "all") else "xpf",
+                        "source": p.get("source") if p.get("source") not in (None, "all") else "factory",
+                        "name": "DirtyReece",
+                        "category": p.get("category") or "TripleOscillator",
+                        "relative_path": "TripleOscillator/DirtyReece.xpf",
+                        "path": "/path/to/lmms/data/presets/TripleOscillator/DirtyReece.xpf",
+                    }
+                ],
+            },
+        )
+        self.register(
+            "track.load_preset",
+            lambda _m, p, _id: {
+                "track": {
+                    "id": p["track_id"],
+                    "index": 0,
+                    "container": "song",
+                    "type": "instrument",
+                    "name": p.get("name") or "DirtyReece",
+                    "muted": False,
+                    "solo": False,
+                    "clip_count": 0,
+                    "instrument": "sf2player" if str(p["path"]).endswith((".sf2", ".sf3")) else "tripleoscillator",
+                    "volume": 100.0,
+                    "panning": 0.0,
+                    "pitch": 0.0,
+                    "base_note": 69,
+                    "mixer_channel": 0,
+                },
+                "preset_path": p["path"],
+                "kind": (
+                    "sf2"
+                    if str(p["path"]).endswith((".sf2", ".sf3"))
+                    else ("xiz" if str(p["path"]).endswith(".xiz") else "xpf")
+                ),
+                **(
+                    {"bank": p.get("bank", 0), "patch": p.get("patch", 0)}
+                    if str(p["path"]).endswith((".sf2", ".sf3"))
+                    else {}
+                ),
+            },
+        )
+
+        def _sound_shaping(_m: str, p: dict[str, Any], _id: Any) -> dict[str, Any]:
+            flt = p.get("filter") or {}
+            vol = p.get("volume") or {}
+            vol_env = vol.get("envelope") or {}
+            vol_lfo = vol.get("lfo") or {}
+            return {
+                "track_id": p["track_id"],
+                "instrument": "tripleoscillator",
+                "filter": {
+                    "enabled": bool(flt.get("enabled", False)),
+                    "type": 0,
+                    "type_name": "Low-pass",
+                    "available_types": ["Low-pass", "Hi-pass", "Band-pass csg", "Moog"],
+                    "cutoff": float(flt.get("cutoff", 14000.0)),
+                    "resonance": float(flt.get("resonance", 0.5)),
+                },
+                "volume": {
+                    "used": bool(vol_env.get("amount", 0.0) != 0.0 or vol_lfo.get("amount", 0.0) != 0.0),
+                    "envelope": {
+                        "predelay": float(vol_env.get("predelay", 0.0)),
+                        "attack": float(vol_env.get("attack", 0.0)),
+                        "hold": float(vol_env.get("hold", 0.5)),
+                        "decay": float(vol_env.get("decay", 0.5)),
+                        "sustain": float(vol_env.get("sustain", 0.5)),
+                        "release": float(vol_env.get("release", 0.1)),
+                        "amount": float(vol_env.get("amount", 0.0)),
+                    },
+                    "lfo": {
+                        "predelay": float(vol_lfo.get("predelay", 0.0)),
+                        "attack": float(vol_lfo.get("attack", 0.0)),
+                        "speed": float(vol_lfo.get("speed", 0.1)),
+                        "amount": float(vol_lfo.get("amount", 0.0)),
+                        "wave": str(vol_lfo.get("wave", "sine")),
+                        "wave_index": 0,
+                        "x100": bool(vol_lfo.get("x100", False)),
+                        "modulate_env_amount": bool(vol_lfo.get("modulate_env_amount", False)),
+                    },
+                },
+                "cutoff": {"used": False, "envelope": {}, "lfo": {}},
+                "resonance": {"used": False, "envelope": {}, "lfo": {}},
+            }
+
+        self.register("instrument.get_sound_shaping", _sound_shaping)
+        self.register("instrument.set_sound_shaping", _sound_shaping)
+        self.register(
+            "mixer.get_effects",
+            lambda _m, p, _id: {
+                "channel": p["channel"],
+                "channel_name": "Master" if p["channel"] == 0 else f"FX {p['channel']}",
+                "fx_enabled": True,
+                "effects": [
+                    {
+                        "index": p.get("effect_index", 0),
+                        "plugin": "reverbsc",
+                        "name": "ReverbSC",
+                        "enabled": True,
+                        "bypass": False,
+                        "wet": 0.35,
+                        "auto_quit_ms": 1000.0,
+                        "auto_quit_enabled": True,
+                        "params": [
+                            {
+                                "id": 5001,
+                                "name": "Size",
+                                "full_name": "ReverbSC>Size",
+                                "type": "float",
+                                "value": 0.7,
+                                "min": 0.0,
+                                "max": 1.0,
+                                "step": 0.01,
+                                "init": 0.5,
+                            }
+                        ],
+                    }
+                ],
+            },
+        )
+        self.register(
+            "mixer.set_effect_params",
+            lambda _m, p, _id: {
+                "channel": p["channel"],
+                "effect_index": p["effect_index"],
+                "plugin": "reverbsc",
+                "name": "ReverbSC",
+                "enabled": not p["bypass"] if "bypass" in p else p.get("enabled", True),
+                "bypass": p["bypass"] if "bypass" in p else not p.get("enabled", True),
+                "wet": p.get("wet", 0.35),
+                "auto_quit_ms": p.get("auto_quit", p.get("auto_quit_ms", 1000.0)),
+                "updated": sorted(list((p.get("params") or {}).keys())),
+                "params": [],
+            },
+        )
+        self.register(
+            "mixer.remove_effect",
+            lambda _m, p, _id: {
+                "ok": True,
+                "channel": p["channel"],
+                "removed_index": p["effect_index"],
+                "removed_plugin": "reverbsc",
+                "removed_name": "ReverbSC",
+                "remaining_effects": 0,
+            },
+        )
+        self.register(
+            "mixer.set_send",
+            lambda _m, p, _id: {
+                "from_channel": p["from_channel"],
+                "to_channel": p["to_channel"],
+                "amount": float(p.get("amount", 1.0)),
+                "created": True,
+                "sends": [
+                    {"to_channel": 0, "to_name": "Master", "amount": 1.0},
+                    {
+                        "to_channel": p["to_channel"],
+                        "to_name": f"FX {p['to_channel']}",
+                        "amount": float(p.get("amount", 1.0)),
+                    },
+                ],
+            },
+        )
+        self.register(
+            "mixer.remove_send",
+            lambda _m, p, _id: {
+                "ok": True,
+                "from_channel": p["from_channel"],
+                "to_channel": p["to_channel"],
+                "sends": [{"to_channel": 0, "to_name": "Master", "amount": 1.0}],
+            },
+        )
+
     def start(self) -> Path:
         if self.socket_path.exists():
             self.socket_path.unlink()

@@ -439,3 +439,151 @@ class LmmsClient:
     def get_state(self) -> dict[str, Any]:
         """Convenience helper for `state.get`."""
         return self.call("state.get")
+
+    # ------------------------------------------------------------------
+    # v2 Convenience Helpers (Presets, Sound Shaping, Mixer Effects/Sends)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _clean_params(params: dict[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in params.items() if v is not None}
+
+    def list_presets(
+        self,
+        *,
+        search: str | None = None,
+        category: str | None = None,
+        kind: str = "all",
+        source: str = "all",
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        """List factory, user, and system presets (.xpf, .xiz) and SoundFonts (.sf2/.sf3)."""
+        params = self._clean_params(
+            {
+                "search": search,
+                "category": category,
+                "kind": kind,
+                "source": source,
+                "limit": limit,
+            }
+        )
+        return self.call("assets.list_presets", params)
+
+    def load_preset(
+        self,
+        track_id: int,
+        path: str,
+        *,
+        bank: int | None = None,
+        patch: int | None = None,
+        preserve_name: bool = False,
+        name: str | None = None,
+    ) -> dict[str, Any]:
+        """Load an .xpf, .xiz, or .sf2/.sf3 preset onto an existing InstrumentTrack."""
+        params = self._clean_params(
+            {
+                "track_id": track_id,
+                "path": path,
+                "bank": bank,
+                "patch": patch,
+                "preserve_name": preserve_name,
+                "name": name,
+            }
+        )
+        return self.call("track.load_preset", params)
+
+    def get_sound_shaping(self, track_id: int) -> dict[str, Any]:
+        """Inspect filter, ADSR envelopes, and LFO settings of an InstrumentTrack."""
+        return self.call("instrument.get_sound_shaping", {"track_id": track_id})
+
+    def set_sound_shaping(
+        self,
+        track_id: int,
+        *,
+        filter: dict[str, Any] | None = None,
+        volume: dict[str, Any] | None = None,
+        cutoff: dict[str, Any] | None = None,
+        resonance: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Update filter, ADSR envelopes, and/or LFO parameters on an InstrumentTrack."""
+        params = self._clean_params(
+            {
+                "track_id": track_id,
+                "filter": filter,
+                "volume": volume,
+                "cutoff": cutoff,
+                "resonance": resonance,
+            }
+        )
+        return self.call("instrument.set_sound_shaping", params)
+
+    def get_mixer_effects(
+        self,
+        channel: int,
+        *,
+        effect_index: int | None = None,
+    ) -> dict[str, Any]:
+        """Inspect effects and their automatable parameters on a mixer channel."""
+        params = self._clean_params(
+            {
+                "channel": channel,
+                "effect_index": effect_index,
+            }
+        )
+        return self.call("mixer.get_effects", params)
+
+    def set_mixer_effect_params(
+        self,
+        channel: int,
+        effect_index: int,
+        *,
+        enabled: bool | None = None,
+        bypass: bool | None = None,
+        wet: float | None = None,
+        auto_quit: float | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Update enabled/bypass, wet, auto_quit, and control params of a mixer effect."""
+        rpc_params = self._clean_params(
+            {
+                "channel": channel,
+                "effect_index": effect_index,
+                "enabled": enabled,
+                "bypass": bypass,
+                "wet": wet,
+                "auto_quit": auto_quit,
+                "params": params,
+            }
+        )
+        return self.call("mixer.set_effect_params", rpc_params)
+
+    def remove_mixer_effect(self, channel: int, effect_index: int) -> dict[str, Any]:
+        """Remove an audio effect from a mixer channel's effect chain by index."""
+        return self.call(
+            "mixer.remove_effect",
+            {"channel": channel, "effect_index": effect_index},
+        )
+
+    def set_mixer_send(
+        self,
+        from_channel: int,
+        to_channel: int,
+        *,
+        amount: float = 1.0,
+    ) -> dict[str, Any]:
+        """Create or update a mixer send from `from_channel` to `to_channel` (amount 0.0..1.0)."""
+        return self.call(
+            "mixer.set_send",
+            {
+                "from_channel": from_channel,
+                "to_channel": to_channel,
+                "amount": amount,
+            },
+        )
+
+    def remove_mixer_send(self, from_channel: int, to_channel: int) -> dict[str, Any]:
+        """Remove a mixer send route from `from_channel` to `to_channel`."""
+        return self.call(
+            "mixer.remove_send",
+            {"from_channel": from_channel, "to_channel": to_channel},
+        )

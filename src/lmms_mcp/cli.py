@@ -7,6 +7,7 @@ import json
 import sys
 from typing import Any, TextIO
 
+from lmms_mcp.audio_analysis import AudioAnalysisError, analyze_wav
 from lmms_mcp.client import (
     DEFAULT_TIMEOUT,
     RENDER_TIMEOUT,
@@ -92,6 +93,89 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional JSON object string (pass '-' to read JSON from stdin).",
     )
 
+    presets_p = sub.add_parser(
+        "presets",
+        help="List factory, user, and system presets (.xpf/.xiz) and SoundFonts (.sf2/.sf3).",
+    )
+    presets_p.add_argument("--search", default=None, help="Case-insensitive substring search.")
+    presets_p.add_argument("--category", default=None, help="Category prefix/substring filter.")
+    presets_p.add_argument(
+        "--kind",
+        choices=("all", "xpf", "xiz", "sf2"),
+        default="all",
+        help="Filter by preset kind (default: all).",
+    )
+    presets_p.add_argument(
+        "--source",
+        choices=("all", "factory", "user", "system"),
+        default="all",
+        help="Filter by source (default: all).",
+    )
+    presets_p.add_argument("--limit", type=int, default=100, help="Max results (default: 100).")
+
+    load_preset_p = sub.add_parser(
+        "load-preset",
+        help="Load an .xpf, .xiz, or .sf2/.sf3 preset onto an existing InstrumentTrack.",
+    )
+    load_preset_p.add_argument("track_id", type=int, help="Target InstrumentTrack ID.")
+    load_preset_p.add_argument("path", help="Absolute or relative preset/SoundFont path.")
+    load_preset_p.add_argument("--bank", type=int, default=None, help="Optional SF2 bank (0..999).")
+    load_preset_p.add_argument("--patch", type=int, default=None, help="Optional SF2 patch (0..127).")
+    load_preset_p.add_argument(
+        "--preserve-name",
+        action="store_true",
+        help="Preserve existing track name after loading preset.",
+    )
+    load_preset_p.add_argument("--name", default=None, help="Explicit custom track name after load.")
+
+    shaping_p = sub.add_parser(
+        "sound-shaping",
+        help="Inspect or update per-track Sound Shaping (filter, ADSR envelopes, LFOs).",
+    )
+    shaping_p.add_argument("track_id", type=int, help="Target InstrumentTrack ID.")
+    shaping_p.add_argument(
+        "--set",
+        dest="set_json",
+        default=None,
+        help="JSON object of sound-shaping updates (filter/volume/cutoff/resonance), or '-' for stdin.",
+    )
+
+    effects_p = sub.add_parser(
+        "mixer-effects",
+        help="Inspect effects and control parameters on a mixer channel.",
+    )
+    effects_p.add_argument("channel", type=int, help="Mixer channel index (0 = Master).")
+    effects_p.add_argument(
+        "--effect-index",
+        type=int,
+        default=None,
+        help="Optional 0-based effect index to inspect a single effect.",
+    )
+
+    send_p = sub.add_parser(
+        "mixer-send",
+        help="Create, update, or remove a mixer send route between two channels.",
+    )
+    send_p.add_argument("from_channel", type=int, help="Source insert channel index (>= 1).")
+    send_p.add_argument("to_channel", type=int, help="Destination channel index.")
+    send_p.add_argument(
+        "--amount",
+        type=float,
+        default=1.0,
+        help="Send amount 0.0..1.0 (default: 1.0; ignored when --remove is set).",
+    )
+    send_p.add_argument(
+        "--remove",
+        action="store_true",
+        help="Remove the send route instead of setting it.",
+    )
+
+    analyze_p = sub.add_parser(
+        "analyze",
+        help="Analyze a local WAV audio file for loudness, stereo image, and spectral balance.",
+    )
+    analyze_p.add_argument("path", help="Path to the WAV file to analyze.")
+
     return parser
 
 
@@ -115,6 +199,15 @@ def run_cli(
         print(_format_json(info, compact=args.compact), file=out)
         return 0
 
+    if args.command == "analyze":
+        try:
+            analysis = analyze_wav(args.path)
+        except (FileNotFoundError, AudioAnalysisError, OSError, ValueError) as exc:
+            print(f"error: {exc}", file=err)
+            return 1
+        print(_format_json(analysis, compact=args.compact), file=out)
+        return 0
+
     default_timeout = DEFAULT_TIMEOUT if args.timeout is None else args.timeout
     client = LmmsClient(socket_path=args.socket, timeout=default_timeout)
 
@@ -126,6 +219,59 @@ def run_cli(
 
         if args.command == "state":
             result = client.call("state.get")
+            print(_format_json(result, compact=args.compact), file=out)
+            return 0
+
+        if args.command == "presets":
+            result = client.list_presets(
+                search=args.search,
+                category=args.category,
+                kind=args.kind,
+                source=args.source,
+                limit=args.limit,
+            )
+            print(_format_json(result, compact=args.compact), file=out)
+            return 0
+
+        if args.command == "load-preset":
+            result = client.load_preset(
+                args.track_id,
+                args.path,
+                bank=args.bank,
+                patch=args.patch,
+                preserve_name=args.preserve_name,
+                name=args.name,
+            )
+            print(_format_json(result, compact=args.compact), file=out)
+            return 0
+
+        if args.command == "sound-shaping":
+            if args.set_json is not None:
+                patch = _parse_json_params(args.set_json, inp)
+                payload = {"track_id": args.track_id, **patch}
+                result = client.call("instrument.set_sound_shaping", payload)
+            else:
+                result = client.get_sound_shaping(args.track_id)
+            print(_format_json(result, compact=args.compact), file=out)
+            return 0
+
+        if args.command == "mixer-effects":
+            result = client.get_mixer_effects(
+                args.channel,
+                effect_index=args.effect_index,
+            )
+            print(_format_json(result, compact=args.compact), file=out)
+            return 0
+
+        if args.command == "mixer-send":
+            if args.remove:
+                result = client.remove_mixer_send(args.from_channel, args.to_channel)
+            else:
+                result = client.set_mixer_send(
+                    args.from_channel,
+                    args.to_channel,
+                    amount=args.amount,
+                )
             print(_format_json(result, compact=args.compact), file=out)
             return 0
 

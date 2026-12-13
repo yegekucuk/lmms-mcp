@@ -2,7 +2,7 @@
 
 Control a running **LMMS** (`1.3-alpha`) desktop session in real time from **Antigravity**, **Claude Code**, or any Model Context Protocol (MCP) client — plus a standalone CLI (`lmms-ipc`).
 
-Every tool call executes directly on the live LMMS GUI instance over a local Unix-domain JSON-RPC 2.0 socket: you can watch tracks, steps, Piano Roll notes, instrument parameters, mixer channels, and effects update in real time, audition playback, save `.mmpz` projects, and export `.wav` / `.flac` / `.ogg` / `.mp3` audio.
+Every tool call executes directly on the live LMMS GUI instance over a local Unix-domain JSON-RPC 2.0 socket: you can watch tracks, presets/SoundFonts, ADSR/filter/LFO sound shaping, steps, Piano Roll notes, instrument parameters, mixer channels, effect chains, and parallel sends update in real time, audition playback, save `.mmpz` projects, export `.wav` / `.flac` / `.ogg` / `.mp3` audio, and run pure-Python WAV mix analysis (LUFS, peak/RMS, clipping, stereo image, 6-band spectral balance).
 
 ```text
 Antigravity / Claude Code (MCP Client)
@@ -21,11 +21,11 @@ Antigravity / Claude Code (MCP Client)
 
 | Path | Description |
 |------|-------------|
-| `src/lmms_mcp/` | Python 3.12 MCP server (`lmms-mcp`), Unix-socket JSON-RPC client, music/step helpers, and `lmms-ipc` CLI |
-| `patches/lmms-live-ipc.patch` | Patch against upstream [`LMMS/lmms`](https://github.com/LMMS/lmms) adding the embedded C++20/Qt5 live IPC server, CLI flags (`--ipc`, `--no-ipc`, `--ipc-socket`), and `IpcServerTest` |
-| `docs/ipc-protocol.md` | Complete wire protocol & 31-method JSON-RPC 2.0 specification |
-| `docs/mcp-setup.md` | Detailed setup guide for Antigravity, Claude Code, CLI usage, beatmaking workflows, and troubleshooting |
-| `tests/` | 69 pytest unit & protocol tests using an in-process mock Unix-socket IPC server |
+| `src/lmms_mcp/` | Python 3.12 MCP server (`lmms-mcp`), Unix-socket JSON-RPC client, music/step helpers, pure-Python WAV mix analysis (`audio_analysis.py`), and `lmms-ipc` CLI |
+| `patches/lmms-live-ipc.patch` | Patch against upstream [`LMMS/lmms`](https://github.com/LMMS/lmms) adding the embedded C++20/Qt5 live IPC server (40 RPC methods), CLI flags (`--ipc`, `--no-ipc`, `--ipc-socket`), and `IpcServerTest` |
+| `docs/ipc-protocol.md` | Complete wire protocol & 40-method JSON-RPC 2.0 specification (v1 + v2) |
+| `docs/mcp-setup.md` | Detailed setup guide for Antigravity, Claude Code, CLI usage, beatmaking/mixing workflows, and troubleshooting |
+| `tests/` | 95 pytest unit, DSP audio-analysis, CLI, and protocol tests using an in-process mock Unix-socket IPC server |
 
 ---
 
@@ -122,19 +122,26 @@ Or add `.mcp.json` at your project root — see [`docs/mcp-setup.md`](docs/mcp-s
 
 ---
 
-## Exposed MCP Tools (31 Tools)
+## Exposed MCP Tools (42 Tools)
 
 | Category | Tools |
 |----------|-------|
 | **System & State (2)** | `lmms_ping`, `lmms_get_state` |
 | **Transport (4)** | `lmms_transport_play`, `lmms_transport_stop`, `lmms_set_tempo`, `lmms_set_time_signature` |
 | **Project (4)** | `lmms_project_new`, `lmms_project_open`, `lmms_project_save`, `lmms_project_render` |
-| **Tracks (4)** | `lmms_track_list`, `lmms_track_create_instrument`, `lmms_track_update`, `lmms_track_delete` |
-| **Instrument Params (2)** | `lmms_instrument_get_params`, `lmms_instrument_set_params` |
+| **Tracks & Presets (5)** | `lmms_track_list`, `lmms_track_create_instrument`, `lmms_track_update`, `lmms_track_delete`, `lmms_track_load_preset` |
+| **Instrument Params & Sound Shaping (4)** | `lmms_instrument_get_params`, `lmms_instrument_set_params`, `lmms_instrument_get_sound_shaping`, `lmms_instrument_set_sound_shaping` |
 | **Clips & Notes (5)** | `lmms_clip_list`, `lmms_clip_create`, `lmms_clip_get_notes`, `lmms_clip_set_notes`, `lmms_clip_delete` |
 | **Patterns / Sequencer (3)** | `lmms_pattern_list`, `lmms_pattern_create`, `lmms_pattern_set_steps` |
-| **Mixer & Effects (4)** | `lmms_mixer_list`, `lmms_mixer_create_channel`, `lmms_mixer_set_channel`, `lmms_mixer_add_effect` |
-| **Asset Discovery (3)** | `lmms_assets_list_samples`, `lmms_assets_list_instruments`, `lmms_assets_list_effects` |
+| **Mixer, Effects & Sends (9)** | `lmms_mixer_list`, `lmms_mixer_create_channel`, `lmms_mixer_set_channel`, `lmms_mixer_add_effect`, `lmms_mixer_get_effects`, `lmms_mixer_set_effect_params`, `lmms_mixer_remove_effect`, `lmms_mixer_set_send`, `lmms_mixer_remove_send` |
+| **Asset Discovery (4)** | `lmms_assets_list_samples`, `lmms_assets_list_instruments`, `lmms_assets_list_effects`, `lmms_assets_list_presets` |
+| **Audio Mix Analysis (2)** | `lmms_analyze_audio`, `lmms_render_and_analyze` |
+
+### Highlights (v2)
+- **Presets & SoundFonts:** Discover `.xpf`, `.xiz`, and `.sf2`/`.sf3` presets across factory, user, and system directories (`lmms_assets_list_presets`) and load them directly onto tracks with optional SoundFont `bank`/`patch` selection (`lmms_track_load_preset`).
+- **Sound Shaping (ADSR, Filter, LFO):** Inspect and shape per-track filter (`enabled`, `type`, `cutoff`, `resonance`) and `volume` / `cutoff` / `resonance` ADSR envelopes and LFOs (`lmms_instrument_get_sound_shaping`, `lmms_instrument_set_sound_shaping`). Remember to set a non-zero `envelope.amount` (e.g. `1.0`) for ADSR changes to take audible effect in LMMS.
+- **Full Mixer Control:** Inspect effect chains & control parameters (`lmms_mixer_get_effects`), tweak `enabled`/`bypass`/`wet`/`auto_quit` and knob values (`lmms_mixer_set_effect_params`), remove effects (`lmms_mixer_remove_effect`), and route parallel send buses with cycle protection (`lmms_mixer_set_send`, `lmms_mixer_remove_send`).
+- **Zero-Dependency Audio Mix Analysis:** Analyze any WAV (`lmms_analyze_audio`) or render and analyze in one call (`lmms_render_and_analyze`) for peak/true-peak/RMS/integrated LUFS, crest factor, clipping, L/R balance, stereo correlation, mid/side ratio, 6-band spectral balance (`sub`, `bass`, `low_mid`, `mid`, `high_mid`, `high`), and actionable mix warnings.
 
 ---
 
@@ -144,6 +151,12 @@ Or add `.mcp.json` at your project root — see [`docs/mcp-setup.md`](docs/mcp-s
 uv run lmms-ipc socket
 uv run lmms-ipc ping
 uv run lmms-ipc state
+uv run lmms-ipc presets --search bass --kind xpf
+uv run lmms-ipc load-preset 1042 TripleOscillator/DirtyReece.xpf
+uv run lmms-ipc sound-shaping 1042
+uv run lmms-ipc mixer-effects 1
+uv run lmms-ipc mixer-send 1 2 --amount 0.35
+uv run lmms-ipc analyze /tmp/mix.wav
 uv run lmms-ipc call transport.set_tempo '{"bpm": 90}'
 uv run lmms-ipc call assets.list_samples '{"category": "drums", "query": "kick"}'
 ```
